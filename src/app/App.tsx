@@ -1,3 +1,4 @@
+import { emit, listen } from "@tauri-apps/api/event";
 import type { SearchAddon } from "@xterm/addon-search";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -11,9 +12,37 @@ import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { getLaunchDir } from "@/lib/launchDir";
 import { native } from "@/lib/native";
+import { IS_WINDOWS } from "@/lib/platform";
 import { quoteShellArg } from "@/lib/shellQuote";
 import { useZoom } from "@/lib/useZoom";
+import type { AcpAgentId } from "@/modules/acp-agent/lib/agent";
+import { isAcpAgentId } from "@/modules/acp-agent/lib/agent";
+import {
+  acpSessionKey,
+  disposeAcpSession,
+} from "@/modules/acp-agent/session/registry";
+import { AgentDock, ThreadsSidebar } from "@/modules/agent-panel";
+import {
+  MAX_AGENT_SESSIONS,
+  planAgentSessionRestore,
+} from "@/modules/agent-panel/lib/agentSessions";
+import {
+  forgetAgentTab,
+  useAgentTabStatus,
+} from "@/modules/agent-panel/lib/agentTabStatus";
+import { agentLabel } from "@/modules/agent-panel/lib/installedAgents";
+import { requestAgentPicker } from "@/modules/agent-panel/lib/pickerIntent";
+import { defaultProfileFor } from "@/modules/agent-panel/lib/profile";
+import { useResumeRequestStore } from "@/modules/agent-panel/lib/resumeIntent";
+import { useThreadUiStore } from "@/modules/agent-panel/lib/threadUiStore";
+import { btwPrompt, btwTitle } from "@/modules/agent-ui/lib/btw";
 import { AgentNotificationsBridge } from "@/modules/agents";
+import { useAgentStore } from "@/modules/agents/store/agentStore";
+import {
+  type AgentQuestion,
+  AgentQuestionDialog,
+} from "@/modules/bridge/AgentQuestionDialog";
+import { useAgentToolBridge } from "@/modules/bridge/useAgentToolBridge";
 import {
   CommandPalette,
   createCommandPaletteActions,
@@ -30,36 +59,23 @@ import {
   type SearchInlineHandle,
   type SearchTarget,
 } from "@/modules/header";
-import { AgentDock, ThreadsSidebar } from "@/modules/agent-panel";
-import { useAgentTabStatus } from "@/modules/agent-panel/lib/agentTabStatus";
-import { forgetAgentTab } from "@/modules/agent-panel/lib/agentTabStatus";
-import { requestAgentPicker } from "@/modules/agent-panel/lib/pickerIntent";
-import { useThreadUiStore } from "@/modules/agent-panel/lib/threadUiStore";
-import type { AgentId } from "@/modules/settings/store";
-import { planAgentSessionRestore } from "@/modules/agent-panel/lib/agentSessions";
-import { useAgentStore } from "@/modules/agents/store/agentStore";
-import {
-  acpSessionKey,
-  disposeAcpSession,
-} from "@/modules/acp-agent/session/registry";
-import type { AcpAgentId } from "@/modules/acp-agent/lib/agent";
-import { stopPi } from "@/modules/pi-agent/store";
 import { PetOverlayBridge } from "@/modules/pi-agent/PetOverlayBridge";
-import {
-  registerTerminalDockOpener,
-  RUN_IN_DOCK_EVENT,
-  RUN_IN_DOCK_RESULT_EVENT,
-  runInDockTerminalLocal,
-} from "@/modules/terminal-dock/lib/dockBridge";
-import { emit, listen } from "@tauri-apps/api/event";
+import { stopPi } from "@/modules/pi-agent/store";
 import type { PreviewPaneHandle } from "@/modules/preview";
 import { usePreviewAnnotateDraftStore } from "@/modules/preview-annotate";
+import { projectsForWorkspace, resolveActiveProject } from "@/modules/projects";
+import { openProject, setActiveProject } from "@/modules/projects/actions";
+import { RunControl, runCommandLine, useRunConfig } from "@/modules/run";
+import { waitForPreview } from "@/modules/run/lib/previewReady";
 import { SearchPanel } from "@/modules/search";
 import { openSettingsWindow } from "@/modules/settings/openSettingsWindow";
+import { usePreferencesStore } from "@/modules/settings/preferences";
+import type { AgentId } from "@/modules/settings/store";
 import {
   type AgentPanelMode,
   setAgentPanelAgent,
   setAgentPanelMode,
+  setActiveProjectId,
   setAgentSessions,
   setLastProjectRoot,
 } from "@/modules/settings/store";
@@ -84,6 +100,7 @@ import {
 } from "@/modules/source-control";
 import { StatusBar } from "@/modules/statusbar";
 import { useTabs, useWindowTitle, useWorkspaceCwd } from "@/modules/tabs";
+import type { AgentTab } from "@/modules/tabs/lib/useTabs";
 import {
   clearFocusedTerminal,
   clearSession,
@@ -102,12 +119,19 @@ import {
   useTerminalDock,
   useTerminalDockPanel,
 } from "@/modules/terminal-dock";
+import {
+  RUN_IN_DOCK_EVENT,
+  RUN_IN_DOCK_RESULT_EVENT,
+  registerTerminalDockOpener,
+  runInDockTerminalLocal,
+} from "@/modules/terminal-dock/lib/dockBridge";
 import { ThemeProvider, useThemeFileEditing } from "@/modules/theme";
 import { UpdaterDialog } from "@/modules/updater";
-import { useWorkspaceEnvStore } from "@/modules/workspace";
-import { usePreferencesStore } from "@/modules/settings/preferences";
-import { agentLabel } from "@/modules/agent-panel/lib/installedAgents";
-import { defaultProfileFor } from "@/modules/agent-panel/lib/profile";
+import {
+  type WorkspaceEnv,
+  useWorkspaceEnvStore,
+  workspaceScopeKey,
+} from "@/modules/workspace";
 import { CloseDialogs } from "./components/CloseDialogs";
 import { WorkspaceSurface } from "./components/WorkspaceSurface";
 import { useTabCloseGuards } from "./hooks/useTabCloseGuards";
@@ -140,7 +164,13 @@ export default function App() {
     resetWorkspace,
   } = useTabs();
 
-  const dock = useTerminalDock(getLaunchDir() ?? undefined);
+  const dockProject = usePreferencesStore((s) =>
+    resolveActiveProject(s.projects, s.activeProjectId),
+  );
+  const dock = useTerminalDock(
+    dockProject?.root ?? getLaunchDir() ?? undefined,
+    dockProject?.id ?? null,
+  );
   const { dockRef, dockOpen, toggleDock, openDock, handleDockResize } =
     useTerminalDockPanel(true);
 
@@ -255,7 +285,9 @@ export default function App() {
   const activeContentId = contentTabs.some((tab) => tab.id === activeId)
     ? activeId
     : (contentTabs[0]?.id ?? 0);
-  const activeContentTab = contentTabs.find((tab) => tab.id === activeContentId);
+  const activeContentTab = contentTabs.find(
+    (tab) => tab.id === activeContentId,
+  );
   const isEditorTab = activeContentTab?.kind === "editor";
   const isGitHistoryTab = activeContentTab?.kind === "git-history";
   // Agent sessions live in the right dock; the centre holds content only.
@@ -283,7 +315,88 @@ export default function App() {
   useEditorFileSync({ tabs, tabsRef, editorRefs });
   useThemeFileEditing({ tabsRef, openFileTab });
 
-  const { explorerRoot } = useWorkspaceCwd(dock.activeCwd, launchCwd ?? home);
+  const projects = usePreferencesStore((s) => s.projects);
+  const activeProjectId = usePreferencesStore((s) => s.activeProjectId);
+  const activeProject = useMemo(
+    () => resolveActiveProject(projects, activeProjectId),
+    [projects, activeProjectId],
+  );
+  const workspaceSyncedRef = useRef(false);
+
+  // Seed the registry on first launch (or migrate the single-folder pref) so a
+  // project always backs the explorer root.
+  const lastProjectRoot = usePreferencesStore((s) => s.lastProjectRoot);
+  useEffect(() => {
+    if (!preferencesHydrated || projects.length > 0) return;
+    const seedRoot = lastProjectRoot ?? launchCwd ?? home;
+    if (!seedRoot) return;
+    void openProject({ root: seedRoot, workspace: workspaceEnv }).catch(
+      () => {},
+    );
+  }, [
+    preferencesHydrated,
+    projects.length,
+    lastProjectRoot,
+    launchCwd,
+    home,
+    workspaceEnv,
+  ]);
+
+  const { explorerRoot } = useWorkspaceCwd(
+    activeProject?.root ?? null,
+    dock.activeCwd,
+    launchCwd ?? home,
+  );
+
+  // A persisted active project can belong to another workspace. Apply it once
+  // before restoring tabs and sessions, so every path-scoped call uses the
+  // environment the project's root actually lives in.
+  useEffect(() => {
+    if (!preferencesHydrated || workspaceSyncedRef.current) return;
+    workspaceSyncedRef.current = true;
+    if (
+      activeProject &&
+      workspaceScopeKey(activeProject.workspace) !==
+        workspaceScopeKey(workspaceEnv)
+    ) {
+      void switchWorkspace(activeProject.workspace);
+    }
+  }, [
+    preferencesHydrated,
+    activeProject,
+    workspaceEnv,
+    switchWorkspace,
+  ]);
+
+  const handleSelectProject = useCallback(
+    async (id: string) => {
+      const project = projects.find((entry) => entry.id === id);
+      if (!project) return;
+      if (
+        workspaceScopeKey(project.workspace) !== workspaceScopeKey(workspaceEnv)
+      ) {
+        await switchWorkspace(project.workspace);
+      }
+      await setActiveProject(id);
+    },
+    [projects, switchWorkspace, workspaceEnv],
+  );
+
+  // A manual workspace switch cannot keep a project rooted in the old one:
+  // move the active slot into the target workspace (or clear it).
+  const handleWorkspaceChange = useCallback(
+    async (env: WorkspaceEnv) => {
+      await switchWorkspace(env);
+      const first = projectsForWorkspace(projects, env)[0];
+      if (first) await setActiveProject(first.id);
+      else await setActiveProjectId(null);
+    },
+    [projects, switchWorkspace],
+  );
+
+  const workspaceMatchesProject =
+    !activeProject ||
+    workspaceScopeKey(activeProject.workspace) === workspaceScopeKey(workspaceEnv);
 
   const handleNewAgentTab = useCallback(
     (spec: Parameters<typeof newAgentTab>[0]) => {
@@ -319,11 +432,55 @@ export default function App() {
     ],
   );
 
+  const openWorktreeThread = useCallback(
+    (tab: AgentTab, path: string) => {
+      handleNewAgentTab({
+        agent: tab.agent,
+        cwd: path,
+        workspace: tab.workspace,
+        profileId: tab.profileId ?? null,
+      });
+    },
+    [handleNewAgentTab],
+  );
+
+  /** `/btw`: a sibling thread that can read the main thread, without steering it. */
+  const askAside = useCallback(
+    (tab: AgentTab, question: string, context: string) => {
+      if (tab.agent === "pi") {
+        toast("Side threads need an ACP harness; Pi runs one global session.");
+        return;
+      }
+      if (agentTabs.length >= MAX_AGENT_SESSIONS) {
+        toast(`Close a thread first; ${MAX_AGENT_SESSIONS} is the limit.`);
+        return;
+      }
+      handleNewAgentTab({
+        agent: tab.agent,
+        cwd: tab.cwd,
+        workspace: tab.workspace,
+        profileId: tab.profileId ?? null,
+        initialPrompt: btwPrompt(question, context),
+        variant: "btw",
+        title: btwTitle(question),
+      });
+    },
+    [agentTabs.length, handleNewAgentTab],
+  );
+
+  const resumeHistoricalSession = useCallback(
+    (agent: AgentId, sessionId: string, sessionCwd: string | null) => {
+      const root = sessionCwd ?? explorerRoot;
+      useResumeRequestStore.getState().stage({ agent, cwd: root, sessionId });
+      handleNewAgentTab({ agent, cwd: root, workspace: workspaceEnv });
+    },
+    [explorerRoot, handleNewAgentTab, workspaceEnv],
+  );
+
   const revealThreadsView = useCallback(() => {
     sidebarRef.current?.expand();
     persistSidebarView("threads");
   }, [persistSidebarView, sidebarRef]);
-
   /** Opening content needs the editor back: dock the agent to the right. */
   const revealWorkspace = useCallback(() => {
     // Focus mode hides the workspace behind the agent; any content open must
@@ -384,7 +541,13 @@ export default function App() {
       }
     });
     return () => cancelAnimationFrame(frame);
-  }, [agentSurface, focusRightPanel, openRightPanel, restoreRightPanelWidth, rightPanelOpen]);
+  }, [
+    agentSurface,
+    focusRightPanel,
+    openRightPanel,
+    restoreRightPanelWidth,
+    rightPanelOpen,
+  ]);
 
   const activateAgentTab = useCallback(
     (id: number) => {
@@ -404,31 +567,30 @@ export default function App() {
     [agentTabs, openRightPanel],
   );
 
-  const stopAgentSession = useCallback(
-    (tab: (typeof agentTabs)[number]) => {
-      forgetAgentTab(tab.id);
-      if (tab.agent === "pi") {
-        void stopPi();
-        return;
-      }
-      void disposeAcpSession(
-        acpSessionKey({
-          agent: tab.agent as AcpAgentId,
-          cwd: tab.cwd ?? "",
-          workspace: tab.workspace,
-          profileId: tab.profileId,
-        }),
-      );
-    },
-    [],
-  );
+  const stopAgentSession = useCallback((tab: (typeof agentTabs)[number]) => {
+    forgetAgentTab(tab.id);
+    if (tab.agent === "pi") {
+      void stopPi();
+      return;
+    }
+    void disposeAcpSession(
+      acpSessionKey({
+        agent: tab.agent as AcpAgentId,
+        cwd: tab.cwd ?? "",
+        workspace: tab.workspace,
+        profileId: tab.profileId,
+        variant: tab.variant ?? null,
+      }),
+    );
+  }, []);
 
   useWindowTitle(activeContentTab, explorerRoot);
 
   // Remember the last project root so relaunching without an explicit CLI
   // dir (Start Menu, Dock, taskbar) resumes here instead of at home.
   useEffect(() => {
-    if (explorerRoot && explorerRoot !== home) void setLastProjectRoot(explorerRoot);
+    if (explorerRoot && explorerRoot !== home)
+      void setLastProjectRoot(explorerRoot);
   }, [explorerRoot, home]);
 
   useEffect(() => {
@@ -518,6 +680,9 @@ export default function App() {
   const restoredRef = useRef(false);
   useEffect(() => {
     if (!preferencesHydrated || restoredRef.current) return;
+    // Wait until the active project's workspace has been applied; a WSL
+    // session must not be restored under the local backend.
+    if (!workspaceMatchesProject) return;
     restoredRef.current = true;
     const saved = usePreferencesStore.getState().agentSessions;
     if (saved.sessions.length === 0) return;
@@ -533,9 +698,14 @@ export default function App() {
         workspace: record.workspace,
         profileId: record.profileId,
         initialModel: record.initialModel,
+        variant: record.variant,
+        spawnDepth: record.spawnDepth,
         focus: false,
         title: agentLabel(record.agent),
       });
+      if (record.inFlight) {
+        useAgentTabStatus.getState().markInterrupted(id);
+      }
       ids.push(id);
       restored.add(id);
     }
@@ -563,9 +733,11 @@ export default function App() {
     openRightPanel,
     revealThreadsView,
     preferencesHydrated,
+    workspaceMatchesProject,
   ]);
 
   // Persist open agent sessions so the panel comes back after a restart.
+  const tabStatuses = useAgentTabStatus((state) => state.tabs);
   useEffect(() => {
     if (!preferencesHydrated || !restoredRef.current) return;
     const timer = window.setTimeout(() => {
@@ -577,13 +749,18 @@ export default function App() {
           cwd: tab.cwd,
           workspace: tab.workspace,
           initialModel: tab.initialModel ?? null,
+          variant: tab.variant ?? null,
+          spawnDepth: tab.spawnDepth ?? 0,
+          inFlight:
+            tabStatuses[tab.id]?.status === "working" ||
+            tabStatuses[tab.id]?.status === "waiting",
         })),
         activeKey:
           agentTabs.find((tab) => tab.id === activeAgentTabId)?.key ?? null,
       }).catch(() => {});
     }, 300);
     return () => window.clearTimeout(timer);
-  }, [preferencesHydrated, agentTabs, activeAgentTabId]);
+  }, [preferencesHydrated, agentTabs, activeAgentTabId, tabStatuses]);
 
   const {
     pendingCloseTab,
@@ -735,6 +912,34 @@ export default function App() {
     [explorerRoot, openGitDiffTab, revealWorkspace],
   );
 
+  // agni_ask_user blocks the agent until the user answers, so the pending
+  // request lives in a ref and the dialog resolves it exactly once.
+  const [agentQuestion, setAgentQuestion] = useState<AgentQuestion | null>(
+    null,
+  );
+  const pendingQuestion = useRef<((answer: string | null) => void) | null>(
+    null,
+  );
+  const questionSeq = useRef(0);
+
+  const handleAgentAskUser = useCallback(
+    (question: string, options: string[]) =>
+      new Promise<string | null>((resolve) => {
+        pendingQuestion.current?.(null);
+        questionSeq.current += 1;
+        pendingQuestion.current = resolve;
+        setAgentQuestion({ id: questionSeq.current, question, options });
+      }),
+    [],
+  );
+
+  const handleAgentQuestionAnswer = useCallback((answer: string | null) => {
+    const resolve = pendingQuestion.current;
+    pendingQuestion.current = null;
+    setAgentQuestion(null);
+    resolve?.(answer);
+  }, []);
+
   /** Hand a prompt to a different harness: start a fresh thread there, prefilled. */
   const handleAgentSpawn = useCallback(
     (
@@ -827,6 +1032,127 @@ export default function App() {
     }
     return null;
   })();
+
+  /**
+   * An agent asked for a sibling thread. Rust already gated the mode and the
+   * webview already refuses a spawn from a spawned thread; here we only check
+   * capacity and harness validity.
+   */
+  const spawnThread = useCallback(
+    async (input: {
+      prompt: string;
+      agent: string | null;
+      title: string | null;
+      depth: number;
+    }) => {
+      if (agentTabs.length >= MAX_AGENT_SESSIONS) {
+        throw new Error(
+          `Agni already has ${MAX_AGENT_SESSIONS} threads open; close one first`,
+        );
+      }
+      const candidate =
+        input.agent ?? usePreferencesStore.getState().agentPanelAgent;
+      if (!isAcpAgentId(candidate)) {
+        throw new Error(
+          `${candidate} cannot run in a spawned thread; pick an ACP harness`,
+        );
+      }
+      const installed = usePreferencesStore.getState().installedAcpAgents;
+      if (
+        installed.length > 0 &&
+        !installed.some((entry) => entry.id === candidate)
+      ) {
+        throw new Error(`${candidate} is not installed`);
+      }
+      const threadId = handleNewAgentTab({
+        agent: candidate,
+        cwd: explorerRoot,
+        workspace: workspaceEnv,
+        initialPrompt: input.prompt,
+        variant: `spawn:${Date.now().toString(36)}`,
+        spawnDepth: input.depth + 1,
+        title: (input.title ?? `Spawned: ${input.prompt.slice(0, 28)}`).slice(
+          0,
+          48,
+        ),
+      });
+      return { threadId, agent: candidate };
+    },
+    [agentTabs.length, explorerRoot, handleNewAgentTab, workspaceEnv],
+  );
+
+  const handleAgentSetTitle = useCallback(
+    (title: string, sessionKey: string | null) => {
+      const match = sessionKey
+        ? agentTabs.find((tab) => {
+            if (!isAcpAgentId(tab.agent)) return false;
+            return (
+              acpSessionKey({
+                agent: tab.agent,
+                cwd: tab.cwd ?? "",
+                workspace: tab.workspace,
+                profileId: tab.profileId ?? null,
+                variant: tab.variant ?? null,
+              }) === sessionKey
+            );
+          })
+        : null;
+      const target =
+        match ?? agentTabs.find((tab) => tab.id === activeAgentTabId) ?? null;
+      if (target) useAgentTabStatus.getState().setTitle(target.id, title);
+    },
+    [activeAgentTabId, agentTabs],
+  );
+
+  const runProjectRef = useRef<
+    () => Promise<{ started: boolean; previewUrl: string | null }>
+  >(async () => ({ started: false, previewUrl: null }));
+  const previewFileRef = useRef<(path: string) => void>(() => {});
+  const bridgeHandlers = useMemo(
+    () => ({
+      getContext: () => {
+        const selection = activeEditorHandle?.getSelection() ?? null;
+        const path = activeEditorHandle?.getPath() ?? activeFilePath;
+        return {
+          root: explorerRoot,
+          activeFile: path,
+          // The selection is the most useful thing an agent can ask for: it turns
+          // "look at my project" into "look at this".
+          selection:
+            selection === null
+              ? null
+              : { path, text: selection, chars: selection.length },
+          tabs: tabs.map((tab) => ({ kind: tab.kind, title: tab.title })),
+          agentThreads: agentTabs.length,
+        };
+      },
+      openFile: handleAgentOpenFile,
+      showDiff: handleAgentOpenDiff,
+      notify: (message: string, tone: "info" | "warning") => {
+        if (tone === "warning") toast.warning(message);
+        else toast(message);
+      },
+      askUser: handleAgentAskUser,
+      spawnThread,
+      setTitle: handleAgentSetTitle,
+      runProject: () => runProjectRef.current(),
+      previewFile: (path: string) => previewFileRef.current(path),
+    }),
+    [
+      activeEditorHandle,
+      activeFilePath,
+      agentTabs.length,
+      explorerRoot,
+      handleAgentAskUser,
+      handleAgentOpenDiff,
+      handleAgentOpenFile,
+      spawnThread,
+      handleAgentSetTitle,
+      tabs,
+    ],
+  );
+  useAgentToolBridge(bridgeHandlers);
+
   const explorerActiveFilePath =
     activeTab?.kind === "editor" ||
     activeTab?.kind === "markdown" ||
@@ -860,6 +1186,37 @@ export default function App() {
     [newPreviewTab, revealWorkspace],
   );
 
+  // The project's own run contract: one line in the dock, then its preview.
+  const runConfig = useRunConfig(explorerRoot, workspaceEnv);
+  const runProject = useCallback(async () => {
+    if (runConfig.kind !== "ready" || !explorerRoot) {
+      return { started: false, previewUrl: null };
+    }
+    const started = await runInDockTerminalLocal(
+      runCommandLine(runConfig.config, explorerRoot, IS_WINDOWS),
+    );
+    if (!started) {
+      toast("Could not open a terminal pane for the run command.");
+      return { started: false, previewUrl: null };
+    }
+    if (!runConfig.config.previewUrl) {
+      return { started: true, previewUrl: null };
+    }
+    const ready = await waitForPreview(
+      runConfig.config.previewUrl,
+      native.previewProbe,
+    );
+    if (!ready) {
+      toast(
+        "Run started, but the preview is not answering yet. Open it from the Run control.",
+      );
+      return { started: true, previewUrl: null };
+    }
+    openPreviewTab(runConfig.config.previewUrl);
+    return { started: true, previewUrl: runConfig.config.previewUrl };
+  }, [explorerRoot, openPreviewTab, runConfig]);
+  runProjectRef.current = runProject;
+
   const openHttpClient = useCallback(
     (url = "") => {
       revealWorkspace();
@@ -883,6 +1240,18 @@ export default function App() {
     },
     [newHtmlPreviewTab, revealWorkspace],
   );
+
+  previewFileRef.current = (path: string) => {
+    const normalize = (value: string) =>
+      value.replace(/\\/g, "/").replace(/\/+$/, "");
+    const root = explorerRoot ? normalize(explorerRoot) : null;
+    const target = normalize(path);
+    if (!root || (target !== root && !target.startsWith(`${root}/`))) {
+      throw new Error("agni_preview_file path is outside the project");
+    }
+    if (/\.html?$/i.test(target)) openHtmlPreview(target);
+    else handleOpenFile(target);
+  };
 
   const splitDock = useCallback(
     (dir: "row" | "col") => {
@@ -935,6 +1304,7 @@ export default function App() {
       "settings.open": () => void openSettingsWindow(),
       "sidebar.toggle": toggleSidebar,
       "explorer.focus": toggleExplorerFocus,
+      "agent.newThread": onNewAgent,
       "view.zoomIn": zoomIn,
       "view.zoomOut": zoomOut,
       "view.zoomReset": zoomReset,
@@ -961,6 +1331,7 @@ export default function App() {
       toggleSidebar,
       toggleExplorerFocus,
       toggleSplitEditor,
+      onNewAgent,
       zoomIn,
       zoomOut,
       zoomReset,
@@ -1044,14 +1415,11 @@ export default function App() {
       explorerRoot ?? home ?? undefined,
     );
     if (!picked) return;
-    try {
-      await native.workspaceAuthorize(picked);
-    } catch {
-      /* non-fatal */
-    }
-    resetWorkspace();
-    dock.resetDock(picked);
-  }, [explorerRoot, home, resetWorkspace, dock]);
+    // Opening a folder adds a project: tabs, terminals and other projects stay.
+    await openProject({ root: picked, workspace: workspaceEnv }).catch(
+      () => {},
+    );
+  }, [explorerRoot, home, workspaceEnv]);
 
   const onActivateAgent = useCallback(
     (leafId: number) => {
@@ -1188,6 +1556,9 @@ export default function App() {
         onOpenAgent={openAgentFromSidebar}
         onActivateTab={activateAgentTab}
         onSpawnAgent={handleAgentSpawn}
+        onAskAside={askAside}
+        runAvailable={runConfig.kind === "ready"}
+        onRunProject={() => void runProject()}
       />
     </ErrorBoundary>
   );
@@ -1253,8 +1624,12 @@ export default function App() {
                           agentTabs={agentTabs}
                           activeTabId={activeAgentTabId}
                           onActivateTab={activateAgentTab}
+                          onSelectProject={handleSelectProject}
                           onCloseTab={closeAgentTab}
                           onNewSession={onNewAgent}
+                          onNewThreadAtPath={openWorktreeThread}
+                          onResumeSession={resumeHistoricalSession}
+                          onOpenArtboard={openHtmlPreview}
                         />
                       ) : sidebarView === "explorer" ? (
                         <FileExplorer
@@ -1296,77 +1671,95 @@ export default function App() {
                 </div>
               </ResizablePanel>
               <ResizableHandle withHandle />
-              <ResizablePanel id="workspace-area" defaultSize="78%" minSize="30%">
-                <ResizablePanelGroup orientation="horizontal" className="h-full">
+              <ResizablePanel
+                id="workspace-area"
+                defaultSize="78%"
+                minSize="30%"
+              >
+                <ResizablePanelGroup
+                  orientation="horizontal"
+                  className="h-full"
+                >
                   <ResizablePanel
                     id="workspace"
                     minSize={agentSurface ? "0%" : "30%"}
-                    className={agentSurface ? "invisible pointer-events-none" : undefined}
+                    className={
+                      agentSurface ? "invisible pointer-events-none" : undefined
+                    }
                   >
-                <ResizablePanelGroup orientation="vertical" className="h-full">
-                  <ResizablePanel id="editor-area" minSize="20%">
-                    <div className="relative h-full min-h-0">
-                      <ErrorBoundary label="Editor" resetKey={activeId} inline>
-                        <WorkspaceSurface
-                          tabs={contentTabs}
-                          activeId={activeContentId}
-                          secondaryId={secondaryId}
-                          activeTab={activeContentTab}
-                          registerEditorHandle={registerEditorHandle}
-                          onEditorDirtyChange={handleEditorDirty}
-                          onEditorCloseTab={disposeTab}
-                          onCloseSplit={closeSplit}
-                          registerPreviewHandle={registerPreviewHandle}
-                          onPreviewUrlChange={handlePreviewUrl}
-                          onOpenCommitFile={openCommitFileDiffTab}
-                          onGitHistorySearchHandle={setGitHistoryHandle}
-                        />
-                      </ErrorBoundary>
-                    </div>
-                  </ResizablePanel>
-                  {dockOpen ? <ResizableHandle withHandle /> : null}
-                  <ResizablePanel
-                    id="terminal-dock"
-                    panelRef={dockRef}
-                    defaultSize="260px"
-                    minSize="120px"
-                    maxSize="720px"
-                    collapsible
-                    collapsedSize={0}
-                    onResize={(size) => handleDockResize(size.inPixels)}
-                  >
-                    <div className="flex h-full min-h-0 flex-col border-t border-border/60 bg-card">
-                      <ErrorBoundary label="Terminal" inline>
-                        {dockOpen ? (
-                          <>
-                            <TerminalDockHeader
-                              cwd={dock.activeCwd}
-                              canSplit={dock.paneCount < MAX_DOCK_PANES}
-                              onSplit={dock.splitActive}
-                              onClear={() => clearSession(dock.activeLeafId)}
-                              onHide={toggleDock}
+                    <ResizablePanelGroup
+                      orientation="vertical"
+                      className="h-full"
+                    >
+                      <ResizablePanel id="editor-area" minSize="20%">
+                        <div className="relative h-full min-h-0">
+                          <ErrorBoundary
+                            label="Editor"
+                            resetKey={activeId}
+                            inline
+                          >
+                            <WorkspaceSurface
+                              tabs={contentTabs}
+                              activeId={activeContentId}
+                              secondaryId={secondaryId}
+                              activeTab={activeContentTab}
+                              registerEditorHandle={registerEditorHandle}
+                              onEditorDirtyChange={handleEditorDirty}
+                              onEditorCloseTab={disposeTab}
+                              onCloseSplit={closeSplit}
+                              registerPreviewHandle={registerPreviewHandle}
+                              onPreviewUrlChange={handlePreviewUrl}
+                              onOpenCommitFile={openCommitFileDiffTab}
+                              onGitHistorySearchHandle={setGitHistoryHandle}
                             />
-                            <div className="min-h-0 flex-1 px-3 pt-2 pb-2">
-                              <TerminalDockView
-                                tree={dock.tree}
-                                activeLeafId={dock.activeLeafId}
-                                paneCount={dock.paneCount}
-                                registerHandle={registerTerminalHandle}
-                                onSearchReady={handleSearchReady}
-                                onCwd={handleDockCwd}
-                                onExit={handleDockLeafExit}
-                                onFocusLeaf={handleDockFocusLeaf}
-                                onClosePane={(leafId) =>
-                                  void closeDockPaneGuarded(leafId)
-                                }
-                              />
-                            </div>
-                          </>
-                        ) : null}
-                      </ErrorBoundary>
-                    </div>
-                  </ResizablePanel>
-                </ResizablePanelGroup>
+                          </ErrorBoundary>
+                        </div>
+                      </ResizablePanel>
+                      {dockOpen ? <ResizableHandle withHandle /> : null}
+                      <ResizablePanel
+                        id="terminal-dock"
+                        panelRef={dockRef}
+                        defaultSize="260px"
+                        minSize="120px"
+                        maxSize="720px"
+                        collapsible
+                        collapsedSize={0}
+                        onResize={(size) => handleDockResize(size.inPixels)}
+                      >
+                        <div className="flex h-full min-h-0 flex-col border-t border-border/60 bg-card">
+                          <ErrorBoundary label="Terminal" inline>
+                            {dockOpen ? (
+                              <>
+                                <TerminalDockHeader
+                                  cwd={dock.activeCwd}
+                                  canSplit={dock.paneCount < MAX_DOCK_PANES}
+                                  onSplit={dock.splitActive}
+                                  onClear={() =>
+                                    clearSession(dock.activeLeafId)
+                                  }
+                                  onHide={toggleDock}
+                                />
+                                <div className="min-h-0 flex-1 px-3 pt-2 pb-2">
+                                  <TerminalDockView
+                                    tree={dock.tree}
+                                    activeLeafId={dock.activeLeafId}
+                                    paneCount={dock.paneCount}
+                                    registerHandle={registerTerminalHandle}
+                                    onSearchReady={handleSearchReady}
+                                    onCwd={handleDockCwd}
+                                    onExit={handleDockLeafExit}
+                                    onFocusLeaf={handleDockFocusLeaf}
+                                    onClosePane={(leafId) =>
+                                      void closeDockPaneGuarded(leafId)
+                                    }
+                                  />
+                                </div>
+                              </>
+                            ) : null}
+                          </ErrorBoundary>
+                        </div>
+                      </ResizablePanel>
+                    </ResizablePanelGroup>
                   </ResizablePanel>
                   {!agentSurface && rightPanelOpen ? (
                     <ResizableHandle withHandle />
@@ -1376,7 +1769,9 @@ export default function App() {
                     panelRef={rightPanelRef}
                     defaultSize="0px"
                     minSize={agentSurface ? "0%" : `${RIGHT_PANEL_MIN_WIDTH}px`}
-                    maxSize={agentSurface ? "100%" : `${RIGHT_PANEL_MAX_WIDTH}px`}
+                    maxSize={
+                      agentSurface ? "100%" : `${RIGHT_PANEL_MAX_WIDTH}px`
+                    }
                     collapsible
                     collapsedSize={0}
                     onResize={(size) => {
@@ -1398,10 +1793,21 @@ export default function App() {
               filePath={activeFilePath}
               home={home}
               onCd={sendCd}
-              onWorkspaceChange={switchWorkspace}
+              onWorkspaceChange={handleWorkspaceChange}
               branch={sourceControl.status?.branch ?? null}
               isDetached={sourceControl.status?.isDetached ?? false}
               repoRoot={sourceControl.repo?.repoRoot ?? null}
+              actions={
+                <RunControl
+                  state={runConfig}
+                  onRun={() => void runProject()}
+                  onOpenPreview={() =>
+                    runConfig.kind === "ready" && runConfig.config.previewUrl
+                      ? openPreviewTab(runConfig.config.previewUrl)
+                      : undefined
+                  }
+                />
+              }
             />
           )}
 
@@ -1412,6 +1818,10 @@ export default function App() {
             onActivate={onActivateAgent}
           />
           <PetOverlayBridge />
+          <AgentQuestionDialog
+            question={agentQuestion}
+            onAnswer={handleAgentQuestionAnswer}
+          />
           <Toaster position="bottom-right" />
 
           <CommandPalette

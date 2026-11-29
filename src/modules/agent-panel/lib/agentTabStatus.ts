@@ -8,6 +8,8 @@ export type AgentTabRunStatus = "idle" | "working" | "waiting" | "error";
 type Entry = {
   status: AgentTabRunStatus;
   unread: number;
+  /** A restored tab whose turn did not survive the restart. */
+  interrupted: boolean;
   /** When the current working run began; null outside a working turn. */
   startedAt: number | null;
   /** Live thread title reported by the harness, if it sent one. */
@@ -17,6 +19,7 @@ type Entry = {
 type State = {
   tabs: Record<number, Entry>;
   setStatus: (tabId: number, status: AgentTabRunStatus) => void;
+  markInterrupted: (tabId: number) => void;
   setTitle: (tabId: number, title: string | null) => void;
   markUnread: (tabId: number) => void;
   clearUnread: (tabId: number) => void;
@@ -24,7 +27,13 @@ type State = {
 };
 
 function idleEntry(): Entry {
-  return { status: "idle", unread: 0, startedAt: null, title: null };
+  return {
+    status: "idle",
+    unread: 0,
+    interrupted: false,
+    startedAt: null,
+    title: null,
+  };
 }
 
 /** Lightweight per-tab projection so the tab bar can show agent state. */
@@ -39,11 +48,30 @@ export const useAgentTabStatus = create<State>((set) => ({
             ? previous.startedAt
             : Date.now()
           : null;
-      if (previous.status === status && previous.startedAt === startedAt) {
+      // Only a new run clears an interrupted badge; reconnect idle does not.
+      const interrupted = status === "idle" ? previous.interrupted : false;
+      if (
+        previous.status === status &&
+        previous.startedAt === startedAt &&
+        previous.interrupted === interrupted
+      ) {
         return state;
       }
       return {
-        tabs: { ...state.tabs, [tabId]: { ...previous, status, startedAt } },
+        tabs: {
+          ...state.tabs,
+          [tabId]: { ...previous, status, startedAt, interrupted },
+        },
+      };
+    }),
+  markInterrupted: (tabId) =>
+    set((state) => {
+      const previous = state.tabs[tabId] ?? idleEntry();
+      return {
+        tabs: {
+          ...state.tabs,
+          [tabId]: { ...previous, status: "idle", interrupted: true },
+        },
       };
     }),
   setTitle: (tabId, title) =>

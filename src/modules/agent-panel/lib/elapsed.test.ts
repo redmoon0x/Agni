@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { formatElapsed } from "@/modules/agent-panel/lib/elapsed";
+import {
+  formatElapsed,
+  formatElapsedMs,
+} from "@/modules/agent-panel/lib/elapsed";
 
 describe("formatElapsed", () => {
   const start = 1_000_000;
@@ -18,5 +21,19 @@ describe("formatElapsed", () => {
 
   it("never goes negative", () => {
     expect(formatElapsed(start, start - 5_000)).toBe("0s");
+  });
+});
+
+describe("formatElapsedMs", () => {
+  it("carries seconds into minutes for a turn card", () => {
+    expect(formatElapsedMs(12_000)).toBe("12s");
+    expect(formatElapsedMs(60_000)).toBe("1m");
+    expect(formatElapsedMs(134_000)).toBe("2m 14s");
+    expect(formatElapsedMs(3_600_000)).toBe("1h");
+    expect(formatElapsedMs(3_840_000)).toBe("1h 04m");
+  });
+
+  it("never goes negative", () => {
+    expect(formatElapsedMs(-5_000)).toBe("0s");
   });
 });

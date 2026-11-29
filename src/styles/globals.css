@@ -198,6 +198,14 @@ html[data-chrome="borderless"] #settings-root {
   background: var(--background);
 }
 
+/* The row holding the focused find-in-thread match. Kept as a data attribute so
+   the panel can set it without re-rendering the transcript. */
+[data-thread-hit="active"] {
+  border-radius: 8px;
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--ring) 55%, transparent);
+  background: color-mix(in oklab, var(--ring) 6%, transparent);
+}
+
 /*
  * xterm.js overrides — kept outside @layer so they win against the addon's
  * own stylesheet (which is not in any layer and would otherwise override).

@@ -14,6 +14,22 @@ function truncate(text: string): string {
 }
 
 /**
+ * Waiting on you first, then failures, then active work, then finished-but-unread,
+ * then idle. Status outranks recency inside a group because a thread that needs
+ * you should not scroll away.
+ */
+export function threadStatusPriority(
+  entry: { status: string; unread: number } | undefined,
+): number {
+  if (!entry) return 4;
+  if (entry.status === "waiting") return 0;
+  if (entry.status === "error") return 1;
+  if (entry.status === "working") return 2;
+  if (entry.unread > 0) return 3;
+  return 4;
+}
+
+/**
  * A thread's sidebar label. The harness's own session title wins, then the
  * prompt a fanout tab was seeded with, then the bare harness name.
  */

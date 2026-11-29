@@ -10,7 +10,11 @@ type JsonObject = Record<string, unknown>;
 
 /** Values an elicitation field can carry. `json` covers structured arrays and
  *  objects that have no dedicated editor. */
-export type AcpElicitationValue = string | number | boolean | AcpElicitationValue[];
+export type AcpElicitationValue =
+  | string
+  | number
+  | boolean
+  | AcpElicitationValue[];
 export type AcpElicitationValues = Record<
   string,
   string | boolean | string[] | undefined
@@ -26,9 +30,7 @@ function asString(value: unknown): string | null {
   return typeof value === "string" ? value : null;
 }
 
-function isPrimitive(
-  value: unknown,
-): value is string | number | boolean {
+function isPrimitive(value: unknown): value is string | number | boolean {
   return (
     typeof value === "string" ||
     typeof value === "number" ||
@@ -98,7 +100,8 @@ function parseField(
     const choices = parseChoices(items ?? schema);
     // Only enumerated arrays get a real control; free-form arrays fall back to
     // a JSON editor rather than being rejected.
-    const resolved: AcpElicitationFieldType = choices.length > 0 ? "multiselect" : "json";
+    const resolved: AcpElicitationFieldType =
+      choices.length > 0 ? "multiselect" : "json";
     return {
       name,
       type: resolved,
@@ -107,6 +110,7 @@ function parseField(
       required: required.has(name),
       choices,
       defaultValue: defaultPrimitive(schema.default),
+      secret: false,
     };
   }
 
@@ -119,6 +123,7 @@ function parseField(
       required: required.has(name),
       choices: [],
       defaultValue: undefined,
+      secret: false,
     };
   }
 
@@ -132,6 +137,7 @@ function parseField(
   }
 
   const choices = parseChoices(schema);
+  const format = asString(schema.format);
   return {
     name,
     type: choices.length > 0 ? "select" : type,
@@ -140,14 +146,18 @@ function parseField(
     required: required.has(name),
     choices,
     defaultValue: defaultPrimitive(schema.default),
+    // MCP servers mark credentials with `format: "password"` or a write-only
+    // hint; either way the value must never be shown in plain text.
+    secret:
+      format === "password" ||
+      schema.writeOnly === true ||
+      schema["x-secret"] === true,
   };
 }
 
 /** v1 anchors an elicitation to a session (optionally a tool call); v2 also
  *  allows a bare JSON-RPC request for pre-session auth and configuration. */
-function parseScope(
-  params: JsonObject,
-): AcpElicitationScope | null {
+function parseScope(params: JsonObject): AcpElicitationScope | null {
   const sessionId = asString(params.sessionId);
   if (sessionId) {
     return {
@@ -200,7 +210,9 @@ export function parseElicitationRequest(
     if (!schema || !properties) return null;
     const required = new Set(
       Array.isArray(schema.required)
-        ? schema.required.filter((name): name is string => typeof name === "string")
+        ? schema.required.filter(
+            (name): name is string => typeof name === "string",
+          )
         : [],
     );
     const fields = Object.entries(properties).flatMap(([name, value]) => {
@@ -247,18 +259,23 @@ export function defaultElicitationValues(
         return [field.name, selected?.id ?? ""];
       }
       if (field.type === "multiselect") {
-        const fallback = Array.isArray(field.defaultValue) ? field.defaultValue : [];
+        const fallback = Array.isArray(field.defaultValue)
+          ? field.defaultValue
+          : [];
         return [
           field.name,
           field.choices
-            .filter((choice) =>
-              fallback.some((item) => item === choice.value),
-            )
+            .filter((choice) => fallback.some((item) => item === choice.value))
             .map((choice) => choice.id),
         ];
       }
       if (field.type === "json") {
-        return [field.name, field.defaultValue === undefined ? "" : JSON.stringify(field.defaultValue)];
+        return [
+          field.name,
+          field.defaultValue === undefined
+            ? ""
+            : JSON.stringify(field.defaultValue),
+        ];
       }
       return [field.name, String(field.defaultValue ?? "")];
     }),

@@ -6,6 +6,7 @@ use crate::modules::git::types::{
     GitDiffContentResult, GitDiffResult, GitLogEntry, GitPanelSnapshot, GitPullResult,
     GitPushResult, GitRepoInfo, GitStatusSnapshot, PullStrategy,
 };
+use crate::modules::git::worktree::{WorktreeCreateResult, WorktreeStatus};
 use crate::modules::workspace::{WorkspaceEnv, WorkspaceRegistry};
 
 async fn blocking<F, T>(app: AppHandle, f: F) -> Result<T, String>
@@ -337,6 +338,73 @@ pub async fn git_remote_url(
     let workspace = WorkspaceEnv::from_option(workspace);
     blocking(app, move |r| {
         operations::remote_url(r, &repo_root, &remote, &workspace).map_err(Into::into)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn worktree_create(
+    repo_root: String,
+    branch: String,
+    base: Option<String>,
+    attach: Option<bool>,
+    workspace: Option<WorkspaceEnv>,
+    app: AppHandle,
+) -> Result<WorktreeCreateResult, String> {
+    let workspace = WorkspaceEnv::from_option(workspace);
+    blocking(app, move |r| {
+        crate::modules::git::worktree::create(
+            r,
+            &repo_root,
+            &branch,
+            base.as_deref(),
+            attach.unwrap_or(false),
+            &workspace,
+        )
+        .map_err(Into::into)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn worktree_status(
+    repo_root: String,
+    path: String,
+    workspace: Option<WorkspaceEnv>,
+    app: AppHandle,
+) -> Result<WorktreeStatus, String> {
+    let workspace = WorkspaceEnv::from_option(workspace);
+    blocking(app, move |r| {
+        crate::modules::git::worktree::status(r, &repo_root, &path, &workspace).map_err(Into::into)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn worktree_remove(
+    repo_root: String,
+    path: String,
+    delete_branch: bool,
+    workspace: Option<WorkspaceEnv>,
+    app: AppHandle,
+) -> Result<(), String> {
+    let workspace = WorkspaceEnv::from_option(workspace);
+    blocking(app, move |r| {
+        crate::modules::git::worktree::remove(r, &repo_root, &path, delete_branch, &workspace)
+            .map_err(Into::into)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn worktree_prune(
+    repo_root: String,
+    workspace: Option<WorkspaceEnv>,
+    app: AppHandle,
+) -> Result<(), String> {
+    let workspace = WorkspaceEnv::from_option(workspace);
+    blocking(app, move |r| {
+        crate::modules::git::worktree::prune(r, &repo_root, &workspace).map_err(Into::into)
     })
     .await
 }

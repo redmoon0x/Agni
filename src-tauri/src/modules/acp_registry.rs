@@ -167,9 +167,7 @@ pub fn acp_registry_uninstall(app: tauri::AppHandle, agent_id: String) -> Result
 }
 
 #[tauri::command]
-pub fn acp_registry_installed(
-    app: tauri::AppHandle,
-) -> Result<Vec<InstalledAcpAgent>, String> {
+pub fn acp_registry_installed(app: tauri::AppHandle) -> Result<Vec<InstalledAcpAgent>, String> {
     let root = agents_root(&app)?;
     let Ok(entries) = std::fs::read_dir(&root) else {
         return Ok(Vec::new());
@@ -292,8 +290,8 @@ fn safe_zip_entry(name: &str) -> Option<PathBuf> {
 }
 
 fn extract_zip(bytes: &[u8], dir: &Path) -> Result<(), String> {
-    let mut archive =
-        zip::ZipArchive::new(Cursor::new(bytes)).map_err(|error| format!("Invalid zip: {error}"))?;
+    let mut archive = zip::ZipArchive::new(Cursor::new(bytes))
+        .map_err(|error| format!("Invalid zip: {error}"))?;
     for index in 0..archive.len() {
         let mut entry = archive
             .by_index(index)

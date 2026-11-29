@@ -57,11 +57,7 @@ pub async fn profile_account_probe(
     for (name, value) in &env_values {
         command.env(name, value);
     }
-    if let Some(dir) = cwd
-        .as_deref()
-        .map(str::trim)
-        .filter(|dir| !dir.is_empty())
-    {
+    if let Some(dir) = cwd.as_deref().map(str::trim).filter(|dir| !dir.is_empty()) {
         if Path::new(dir).is_dir() {
             command.current_dir(dir);
         }
@@ -104,6 +100,9 @@ mod tests {
     #[test]
     fn output_is_capped_at_char_boundaries() {
         let value = "é".repeat(MAX_OUTPUT_CHARS + 10);
-        assert_eq!(truncate_chars(&value, MAX_OUTPUT_CHARS).chars().count(), MAX_OUTPUT_CHARS);
+        assert_eq!(
+            truncate_chars(&value, MAX_OUTPUT_CHARS).chars().count(),
+            MAX_OUTPUT_CHARS
+        );
     }
 }

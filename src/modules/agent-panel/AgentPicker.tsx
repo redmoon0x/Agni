@@ -137,7 +137,7 @@ export function AgentPicker(props: AgentPickerProps) {
           data-agent-picker={props.emphasis ?? "agent"}
           title={triggerTitle}
           className={cn(
-            "flex min-w-0 max-w-48 items-center gap-1 rounded-md px-1.5 py-1 text-[10px] font-medium text-muted-foreground transition-colors hover:bg-foreground/[0.05] hover:text-foreground",
+            "flex min-w-0 max-w-52 items-center gap-1.5 rounded-md px-2 py-1 text-[11.5px] font-medium text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground",
             props.className,
           )}
         >
@@ -504,7 +504,7 @@ export function AgentPickerPanel({
               onKeyDown={handleAgentKeyDown}
               placeholder="Search agents..."
               aria-label="Search agents"
-              className="w-full rounded-md border border-border/60 bg-background/60 py-1 pl-6 pr-1.5 text-[11px] outline-none placeholder:text-muted-foreground/60 focus:border-ring/50"
+              className="w-full rounded-md border border-border/60 bg-background/60 py-1.5 pl-6 pr-2 text-[12px] outline-none placeholder:text-muted-foreground/60 focus:border-ring/50"
             />
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-1 pb-1">
@@ -599,7 +599,7 @@ export function AgentPickerPanel({
                   onKeyDown={handleModelKeyDown}
                   placeholder="Search models..."
                   aria-label="Search models"
-                  className="w-full rounded-md border border-border/60 bg-background/60 py-1 pl-6 pr-1.5 text-[11px] outline-none placeholder:text-muted-foreground/60 focus:border-ring/50"
+                  className="w-full rounded-md border border-border/60 bg-background/60 py-1.5 pl-6 pr-2 text-[12px] outline-none placeholder:text-muted-foreground/60 focus:border-ring/50"
                 />
               </div>
               <div className="flex shrink-0 items-center gap-0.5 rounded-md border border-border/60 p-0.5">

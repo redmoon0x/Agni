@@ -17,9 +17,11 @@ import {
   acquireProfile,
   releaseProfile,
 } from "@/modules/agent-panel/lib/profileLock";
+import { releaseAgentBridgeSession } from "@/modules/bridge/client";
 import type { AcpSessionConfig } from "@/modules/acp-agent/types";
 
 const AcpSessionContext = createContext<AcpClient | null>(null);
+const AcpSessionKeyContext = createContext<string | null>(null);
 
 export function AcpSessionProvider({
   config,
@@ -40,12 +42,17 @@ export function AcpSessionProvider({
     return () => {
       releaseAcpSession(key);
       if (profileId) releaseProfile(profileId);
+      // The MCP grant outlives a panel remount but not the session itself; the
+      // idle TTL in Rust is the backstop if this is never reached.
+      void releaseAgentBridgeSession(key);
     };
   }, [client, config.profileId, key]);
 
   return (
     <AcpSessionContext.Provider value={client}>
-      {children}
+      <AcpSessionKeyContext.Provider value={key}>
+        {children}
+      </AcpSessionKeyContext.Provider>
     </AcpSessionContext.Provider>
   );
 }
@@ -56,6 +63,15 @@ export function useAcpClient(): AcpClient {
     throw new Error("useAcpClient must be used within AcpSessionProvider");
   }
   return client;
+}
+
+/** The registry key for this panel's session. */
+export function useAcpSessionKey(): string {
+  const key = useContext(AcpSessionKeyContext);
+  if (!key) {
+    throw new Error("useAcpSessionKey must be used within AcpSessionProvider");
+  }
+  return key;
 }
 
 /** Same call shape as the old global hook, scoped to this panel's session. */

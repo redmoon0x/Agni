@@ -1,8 +1,9 @@
 pub mod modules;
 
 use modules::{
-    acp, acp_registry, acp_terminal, agent, format, fs, git, github, http, pets, pi, pick_folder,
-    profile_lock, profile_probe, profile_storage, pty, secrets, shell, usage, workspace,
+    acp, acp_registry, acp_terminal, agent, bridge, format, fs, git, github, harness_history, http,
+    memory, pets, pi, pick_folder, preview, profile_lock, profile_probe, profile_storage, pty,
+    secrets, shell, usage, workspace,
 };
 use std::sync::Mutex;
 use tauri::{Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
@@ -206,6 +207,7 @@ pub fn run() {
         .manage(pi::PiState::default())
         .manage(acp::AcpState::default())
         .manage(acp_terminal::AcpTerminalState::default())
+        .manage(bridge::BridgeState::default())
         .manage(format::FormatState::default())
         .manage(fs::watch::FsWatchState::default())
         .manage({
@@ -236,6 +238,8 @@ pub fn run() {
             acp::acp_sessions,
             acp::acp_registry_list,
             acp::acp_agents,
+            preview::preview_probe,
+            acp::acp_skill_inventory,
             acp::acp_start_managed,
             acp::acp_start_custom,
             acp_registry::acp_registry_install,
@@ -256,6 +260,15 @@ pub fn run() {
             acp_terminal::acp_terminal_kill,
             acp_terminal::acp_terminal_release,
             acp_terminal::acp_terminal_close_all,
+            bridge::bridge_start,
+            bridge::bridge_stop,
+            bridge::bridge_grant_session,
+            bridge::bridge_release_session,
+            bridge::bridge_set_mode,
+            bridge::agni_tool_reply,
+            harness_history::harness_sessions,
+            harness_history::harness_transcript,
+            memory::workspace_memory,
             pets::pets_list,
             pets::pets_sprite,
             pets::pets_import,
@@ -267,6 +280,7 @@ pub fn run() {
             pty::pty_has_foreground_process,
             fs::tree::list_subdirs,
             fs::tree::fs_read_dir,
+            fs::tree::fs_folder_context,
             fs::file::fs_read_file,
             fs::file::fs_read_file_base64,
             fs::file::fs_write_file,
@@ -306,6 +320,10 @@ pub fn run() {
             git::commands::git_commit_files,
             git::commands::git_commit_file_diff,
             git::commands::git_remote_url,
+            git::commands::worktree_create,
+            git::commands::worktree_status,
+            git::commands::worktree_remove,
+            git::commands::worktree_prune,
             github::github_available,
             github::github_pr_status,
             github::github_pr_create,
@@ -316,6 +334,7 @@ pub fn run() {
             workspace::wsl_default_distro,
             workspace::wsl_home,
             workspace::workspace_authorize,
+            workspace::workspace_forget,
             workspace::workspace_current_dir,
             agent::agent_enable_claude_hooks,
             agent::agent_claude_hooks_status,

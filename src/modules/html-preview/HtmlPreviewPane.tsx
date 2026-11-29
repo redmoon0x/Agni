@@ -4,6 +4,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import { agentLabel } from "@/modules/agent-panel/lib/installedAgents";
+import { isArtboardPath } from "@/modules/design-canvas/lib/artboards";
+import { recordArtboardComment } from "@/modules/design-canvas/lib/comments";
 import type { RectPx } from "@/modules/preview-annotate";
 import {
   AnnotationComposer,
@@ -168,23 +170,37 @@ export function HtmlPreviewPane({ path, visible }: Props) {
   const handleSubmit = useCallback(
     (instruction: string) => {
       if (!selection) return;
-        setDraft(
-          buildPrompt(
-            {
-              kind: "html",
-              filePath: path,
-              selector: selection.selector || selection.label,
-              label: selection.label,
-            },
-            instruction,
-          ),
-          activeAgent,
-        );
-        setSelection(null);
-        setAnnotating(false);
-      },
-      [activeAgent, path, selection, setDraft],
-    );
+      setDraft(
+        buildPrompt(
+          {
+            kind: "html",
+            filePath: path,
+            selector: selection.selector || selection.label,
+            label: selection.label,
+          },
+          instruction,
+        ),
+        activeAgent,
+      );
+      // Artboard notes also go to a file so the agent can read every note,
+      // including ones whose composer prompt was replaced by a later one.
+      if (isArtboardPath(path)) {
+        void recordArtboardComment(
+          {
+            path,
+            selector: selection.selector,
+            label: selection.label,
+            note: instruction,
+            rect: selection.rect,
+          },
+          currentWorkspaceEnv(),
+        ).catch(() => {});
+      }
+      setSelection(null);
+      setAnnotating(false);
+    },
+    [activeAgent, path, selection, setDraft],
+  );
 
   return (
     <div

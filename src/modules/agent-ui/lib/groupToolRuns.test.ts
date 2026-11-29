@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   groupToolRuns,
-  toolRunLabel,
+  normalizeToolStatus,
   type TimelineItem,
+  toolRunLabel,
 } from "@/modules/agent-ui/lib/groupToolRuns";
 
 type Tool = { id: string; status: string; kind: string };
@@ -10,7 +11,11 @@ type Msg = { id: string };
 
 const kindOf = (tool: Tool) => tool.kind;
 
-function tool(id: string, status = "completed", kind = "read"): TimelineItem<Tool, Msg> {
+function tool(
+  id: string,
+  status = "completed",
+  kind = "read",
+): TimelineItem<Tool, Msg> {
   return { kind: "tool", tool: { id, status, kind }, sequence: Number(id) };
 }
 
@@ -67,6 +72,34 @@ describe("groupToolRuns", () => {
     const run = grouped[0];
     if (run.kind !== "tool-run") throw new Error("expected a run");
     expect(run.status).toBe("running");
+  });
+
+  it("treats ACP's failed and in_progress as error and running", () => {
+    const failed = groupToolRuns(
+      [tool("1", "completed"), tool("2", "failed")],
+      kindOf,
+    )[0];
+    if (failed.kind !== "tool-run") throw new Error("expected a run");
+    expect(failed.status).toBe("error");
+
+    const running = groupToolRuns(
+      [tool("1", "in_progress"), tool("2", "completed")],
+      kindOf,
+    )[0];
+    if (running.kind !== "tool-run") throw new Error("expected a run");
+    expect(running.status).toBe("running");
+  });
+});
+
+describe("normalizeToolStatus", () => {
+  it("maps both vocabularies onto one", () => {
+    expect(normalizeToolStatus("failed")).toBe("error");
+    expect(normalizeToolStatus("error")).toBe("error");
+    expect(normalizeToolStatus("in_progress")).toBe("running");
+    expect(normalizeToolStatus("running")).toBe("running");
+    expect(normalizeToolStatus("completed")).toBe("success");
+    expect(normalizeToolStatus("cancelled")).toBe("cancelled");
+    expect(normalizeToolStatus("something-new")).toBe("success");
   });
 });
 

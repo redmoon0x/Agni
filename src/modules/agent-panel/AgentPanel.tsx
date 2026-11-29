@@ -4,8 +4,8 @@ import { PiPanel } from "@/modules/pi-agent";
 import { suspendPi } from "@/modules/pi-agent/store";
 import { usePreferencesStore } from "@/modules/settings/preferences";
 import type { AgentId, AgentPanelMode } from "@/modules/settings/store";
-import type { WorkspaceEnv } from "@/modules/workspace";
 import type { AgentTab } from "@/modules/tabs/lib/useTabs";
+import type { WorkspaceEnv } from "@/modules/workspace";
 
 type Props = {
   cwd: string | null;
@@ -45,6 +45,14 @@ type Props = {
   /** Full-workspace surface (focus) or the compact right dock. */
   layoutMode: AgentPanelMode;
   onToggleLayout: () => void;
+  /** Sibling-thread discriminator (`btw`, `spawn:<n>`). */
+  variant?: string | null;
+  /** Spawn depth, for agent-requested threads. */
+  spawnDepth?: number;
+  /** `/btw`: open a side thread with this question and the main thread tail. */
+  onAskAside?: (question: string, context: string) => void;
+  runAvailable?: boolean;
+  onRunProject?: () => void;
 };
 
 /**
@@ -71,6 +79,11 @@ export function AgentPanel({
   resumeLatest,
   layoutMode,
   onToggleLayout,
+  variant,
+  spawnDepth,
+  onAskAside,
+  runAvailable,
+  onRunProject,
 }: Props) {
   const preferred = usePreferencesStore((state) => state.agentPanelAgent);
   const active: AgentId = pinnedAgent ?? preferred;
@@ -122,6 +135,11 @@ export function AgentPanel({
             resumeLatest={resumeLatest}
             layoutMode={layoutMode}
             onToggleLayout={onToggleLayout}
+            variant={variant}
+            spawnDepth={spawnDepth}
+            onAskAside={onAskAside}
+            runAvailable={runAvailable}
+            onRunProject={onRunProject}
           />
         )}
       </div>

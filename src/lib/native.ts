@@ -25,8 +25,106 @@ export async function workspaceAuthorize(cwd: string): Promise<void> {
   await invoke("workspace_authorize", { path: cwd });
 }
 
+export type FolderContextEntry = { path: string; dir: boolean };
+
+/** A bounded, shallow tree for folder context attachments. */
+export async function fsFolderContext(
+  path: string,
+  workspace?: WorkspaceEnv,
+): Promise<FolderContextEntry[]> {
+  return invoke("fs_folder_context", {
+    path,
+    workspace: workspace ?? null,
+  });
+}
+
+export type FsReadResult =
+  | { kind: "text"; content: string; size: number }
+  | { kind: "binary"; size: number }
+  | { kind: "toolarge"; size: number; limit: number };
+
+export async function fsReadFile(
+  path: string,
+  workspace?: WorkspaceEnv,
+): Promise<FsReadResult> {
+  return invoke("fs_read_file", { path, workspace: workspace ?? null });
+}
+
+export async function fsWriteFile(
+  path: string,
+  content: string,
+  workspace?: WorkspaceEnv,
+  source = "design",
+): Promise<void> {
+  await invoke("fs_write_file", {
+    path,
+    content,
+    workspace: workspace ?? null,
+    source,
+  });
+}
+
+export async function fsCreateDir(
+  path: string,
+  workspace?: WorkspaceEnv,
+): Promise<void> {
+  await invoke("fs_create_dir", { path, workspace: workspace ?? null });
+}
+
+export async function fsDelete(
+  path: string,
+  workspace?: WorkspaceEnv,
+): Promise<void> {
+  await invoke("fs_delete", { path, workspace: workspace ?? null });
+}
+
+export type FsDirEntry = {
+  name: string;
+  kind: "file" | "dir" | "symlink";
+  size: number;
+  mtime: number;
+};
+
+export async function fsReadDir(
+  path: string,
+  showHidden = false,
+  workspace?: WorkspaceEnv,
+): Promise<FsDirEntry[]> {
+  return invoke("fs_read_dir", {
+    path,
+    showHidden,
+    workspace: workspace ?? null,
+  });
+}
+
+/** Authorizes a root and returns its canonical form. */
+export async function workspaceAuthorizeRoot(
+  cwd: string,
+  workspace?: WorkspaceEnv,
+): Promise<string> {
+  return invoke("workspace_authorize", {
+    path: cwd,
+    workspace: workspace ?? null,
+  });
+}
+
+/** Drops a root from the authorization set (closing a project). */
+export async function workspaceForget(
+  cwd: string,
+  workspace?: WorkspaceEnv,
+): Promise<void> {
+  await invoke("workspace_forget", {
+    path: cwd,
+    workspace: workspace ?? null,
+  });
+}
+
 export async function workspaceCurrentDir(): Promise<string> {
   return invoke("workspace_current_dir");
+}
+
+export async function previewProbe(url: string): Promise<boolean> {
+  return invoke("preview_probe", { url });
 }
 
 export type GitChangedFile = {
@@ -315,6 +413,68 @@ export async function gitRemoteUrl(
   });
 }
 
+export type WorktreeCreateResult = { path: string; branch: string };
+
+export type WorktreeStatus = {
+  path: string;
+  branch: string | null;
+  exists: boolean;
+  dirty: boolean;
+  dirtyCount: number;
+  ahead: number;
+  behind: number;
+  merged: boolean;
+};
+
+export async function worktreeCreate(
+  repoRoot: string,
+  branch: string,
+  base?: string | null,
+  workspace?: WorkspaceEnv,
+  attach = false,
+): Promise<WorktreeCreateResult> {
+  return invoke("worktree_create", {
+    repoRoot,
+    branch,
+    base: base ?? null,
+    workspace: workspace ?? null,
+    attach,
+  });
+}
+
+export async function worktreeStatus(
+  repoRoot: string,
+  path: string,
+  workspace?: WorkspaceEnv,
+): Promise<WorktreeStatus> {
+  return invoke("worktree_status", {
+    repoRoot,
+    path,
+    workspace: workspace ?? null,
+  });
+}
+
+export async function worktreeRemove(
+  repoRoot: string,
+  path: string,
+  deleteBranch: boolean,
+  workspace?: WorkspaceEnv,
+): Promise<void> {
+  await invoke("worktree_remove", {
+    repoRoot,
+    path,
+    deleteBranch,
+    workspace: workspace ?? null,
+  });
+}
+
+export async function worktreePrune(
+  repoRoot: string,
+  workspace?: WorkspaceEnv,
+): Promise<void> {
+  await invoke("worktree_prune", { repoRoot, workspace: workspace ?? null });
+}
+
 export async function gitDiffContent(
   repoRoot: string,
   path: string,
@@ -429,10 +589,151 @@ export async function githubPrCreate(
   });
 }
 
+export type AgentBridgeInfo = { url: string; token: string };
+
+export type AgentToolReply = {
+  requestId: string;
+  ok: boolean;
+  result?: unknown;
+  error?: string;
+};
+
+export async function agentBridgeStart(): Promise<AgentBridgeInfo> {
+  return invoke("bridge_start");
+}
+
+export async function agentBridgeStop(): Promise<void> {
+  return invoke("bridge_stop");
+}
+
+/** Mint a per-session bridge token bound to a root and a permission mode. */
+export async function agentBridgeGrantSession(
+  cwd: string,
+  mode: string,
+  depth = 0,
+  sessionKey = "",
+): Promise<string> {
+  return invoke("bridge_grant_session", { cwd, mode, depth, sessionKey });
+}
+
+export async function agentBridgeReleaseSession(token: string): Promise<void> {
+  return invoke("bridge_release_session", { token });
+}
+
+export async function agentBridgeSetMode(
+  token: string,
+  mode: string,
+): Promise<void> {
+  return invoke("bridge_set_mode", { token, mode });
+}
+
+export async function agentToolReply(reply: AgentToolReply): Promise<void> {
+  return invoke("agni_tool_reply", { reply });
+}
+
+export type HarnessSession = {
+  id: string;
+  harness: string;
+  title: string;
+  cwd: string | null;
+  updatedAt: number;
+  messageCount: number;
+  sizeBytes: number;
+};
+
+export type HarnessTool = {
+  id: string | null;
+  name: string;
+  input: string | null;
+  output: string | null;
+};
+
+export type HarnessMessage = {
+  role: string;
+  text: string;
+  reasoning: string | null;
+  tools: HarnessTool[];
+  at: number;
+};
+
+export type HarnessTranscript = {
+  id: string;
+  harness: string;
+  title: string;
+  cwd: string | null;
+  messages: HarnessMessage[];
+  truncated: boolean;
+};
+
+/** Every past session the installed harnesses recorded. Read-only. */
+export async function harnessSessions(): Promise<HarnessSession[]> {
+  return invoke("harness_sessions");
+}
+
+/** Open one recorded session from where its harness stored it. */
+export async function harnessTranscript(
+  id: string,
+): Promise<HarnessTranscript> {
+  return invoke("harness_transcript", { id });
+}
+
+export type MemoryFile = {
+  path: string;
+  bytes: number;
+  truncated: boolean;
+  content: string;
+};
+
+/** The workspace's agent memory files (AGNI.md, AGENTS.md, CLAUDE.md, …). */
+export async function workspaceMemory(root: string): Promise<MemoryFile[]> {
+  return invoke("workspace_memory", { root });
+}
+
+export type AcpSkillInventory = { agent: string; names: string[] };
+
+/** Skill directory names only; the native side returns no paths. */
+export async function acpSkillInventory(
+  projectRoot?: string | null,
+): Promise<AcpSkillInventory[]> {
+  return invoke("acp_skill_inventory", { projectRoot: projectRoot ?? null });
+}
+
+/** OMP's MCP files merged for display; the section keeps only server names. */
+export async function acpOmpMcpConfig(
+  cwd: string,
+  workspace: WorkspaceEnv = { kind: "local" },
+): Promise<unknown> {
+  return invoke("acp_omp_mcp_config", {
+    cwd,
+    workspace,
+    profileEnv: null,
+    profileArgs: null,
+  });
+}
+
 export const native = {
   pickFolder,
+  fsFolderContext,
+  fsReadFile,
+  fsWriteFile,
+  fsReadDir,
+  fsCreateDir,
+  fsDelete,
+  acpSkillInventory,
+  acpOmpMcpConfig,
+  harnessSessions,
+  harnessTranscript,
+  agentBridgeStart,
+  agentBridgeStop,
+  agentBridgeGrantSession,
+  agentBridgeReleaseSession,
+  agentBridgeSetMode,
+  agentToolReply,
   workspaceAuthorize,
+  workspaceAuthorizeRoot,
+  workspaceForget,
   workspaceCurrentDir,
+  previewProbe,
   gitStatus,
   gitBranches,
   gitCheckoutBranch,
@@ -450,6 +751,10 @@ export const native = {
   gitPull,
   gitPush,
   gitRemoteUrl,
+  worktreeCreate,
+  worktreeStatus,
+  worktreeRemove,
+  worktreePrune,
   githubAvailable,
   githubPrStatus,
   githubPrCreate,

@@ -221,7 +221,13 @@ export function TabBar({
 function TabStatusDot({ tabId }: { tabId: number }) {
   const entry = useAgentTabStatus((state) => state.tabs[tabId]);
   if (!entry) return null;
-  return <AgentStatusDot status={entry.status} unread={entry.unread} />;
+  return (
+    <AgentStatusDot
+      status={entry.status}
+      unread={entry.unread}
+      interrupted={entry.interrupted}
+    />
+  );
 }
 
 function TabIcon({ tab }: { tab: Tab }) {

@@ -93,7 +93,10 @@ export const useThreadUiStore = create<State>((set, get) => {
   };
 });
 
-if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+if (
+  typeof window !== "undefined" &&
+  typeof window.addEventListener === "function"
+) {
   window.addEventListener("beforeunload", () => {
     if (writeTimer) {
       window.clearTimeout(writeTimer);
@@ -122,6 +125,7 @@ export function orderThreadKeys(
   keys: readonly string[],
   order: readonly string[],
   pinned: Readonly<Record<string, boolean>>,
+  priorityOf?: (key: string) => number,
 ): string[] {
   const rank = new Map(order.map((key, index) => [key, index]));
   const isPinned = (key: string) => pinned[key] === true;
@@ -129,6 +133,10 @@ export function orderThreadKeys(
     const leftPinned = isPinned(left);
     const rightPinned = isPinned(right);
     if (leftPinned !== rightPinned) return leftPinned ? -1 : 1;
+    if (priorityOf) {
+      const byPriority = priorityOf(left) - priorityOf(right);
+      if (byPriority !== 0) return byPriority;
+    }
     const leftRank = rank.get(left);
     const rightRank = rank.get(right);
     if (leftRank === undefined && rightRank === undefined) return 0;

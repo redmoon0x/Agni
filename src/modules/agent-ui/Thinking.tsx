@@ -28,12 +28,7 @@ export function AgentThinking({
     if (element) element.scrollTop = element.scrollHeight;
   }, [open, streaming, text]);
 
-  const preview =
-    text
-      .trim()
-      .split("\n")
-      .filter(Boolean)
-      .slice(-1)[0] ?? "";
+  const preview = text.trim().split("\n").filter(Boolean).slice(-1)[0] ?? "";
 
   return (
     <div className="rounded-md border border-border/40 bg-foreground/[0.015]">
@@ -56,7 +51,7 @@ export function AgentThinking({
         />
         <span
           className={cn(
-            "shrink-0 text-[12px] font-medium",
+            "shrink-0 text-[12.5px] font-medium",
             streaming ? "text-primary" : "text-muted-foreground",
           )}
         >
@@ -65,7 +60,7 @@ export function AgentThinking({
         {open ? (
           <span className="flex-1" />
         ) : (
-          <span className="min-w-0 flex-1 truncate text-[11px] text-muted-foreground">
+          <span className="min-w-0 flex-1 truncate text-[11.5px] text-muted-foreground">
             {preview}
           </span>
         )}
@@ -81,7 +76,7 @@ export function AgentThinking({
       {open ? (
         <div
           ref={bodyRef}
-          className="max-h-64 overflow-y-auto overscroll-contain border-t border-border/40 px-2.5 py-2 text-[12px] leading-relaxed whitespace-pre-wrap text-muted-foreground select-text"
+          className="max-h-64 overflow-y-auto overscroll-contain border-t border-border/40 px-3 py-2.5 text-[12.5px] leading-relaxed whitespace-pre-wrap text-muted-foreground select-text"
         >
           {text}
           {children}

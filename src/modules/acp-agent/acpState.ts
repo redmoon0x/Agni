@@ -356,7 +356,9 @@ export function resetAcpConversation(state: AcpState): AcpState {
     plan: [],
     planId: null,
     permission: null,
+    pendingPermissions: [],
     elicitation: null,
+    pendingElicitations: [],
     usage: null,
     sessionTitle: null,
     notice: null,
@@ -857,6 +859,7 @@ export function parseCommands(value: unknown): AcpCommand[] {
     const inputHint = input ? asString(input.hint) : null;
     commands.push({
       name,
+      source: "agent",
       ...(description ? { description } : {}),
       ...(inputHint ? { inputHint } : {}),
     });

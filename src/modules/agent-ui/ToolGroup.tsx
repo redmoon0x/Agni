@@ -1,4 +1,8 @@
-import { ArrowDown01Icon, Loading03Icon, Cancel01Icon } from "@hugeicons/core-free-icons";
+import {
+  ArrowDown01Icon,
+  Cancel01Icon,
+  Loading03Icon,
+} from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { type ReactNode, useState } from "react";
 import { cn } from "@/lib/utils";
@@ -31,41 +35,39 @@ export function AgentToolGroup({
         onClick={() => setOpen((value) => !value)}
         aria-expanded={open}
         className={cn(
-          "flex w-full items-center gap-2 rounded-md border px-2 py-1.5 text-left transition-colors",
+          "flex min-h-7 w-full items-center gap-2 rounded-md px-2 py-1 text-left transition-colors",
           failed
-            ? "border-destructive/30 bg-destructive/[0.04]"
-            : "border-border/50 hover:border-border/80 hover:bg-foreground/[0.02]",
+            ? "bg-destructive/[0.05] text-destructive"
+            : "text-muted-foreground hover:bg-foreground/[0.04] hover:text-foreground",
         )}
       >
         <span
           className={cn(
-            "grid size-5 shrink-0 place-items-center rounded border",
-            failed
-              ? "border-destructive/30 text-destructive"
-              : "border-border/60 text-muted-foreground",
+            "grid size-4 shrink-0 place-items-center",
+            failed ? "text-destructive" : "text-muted-foreground",
           )}
         >
           {running ? (
             <HugeiconsIcon
               icon={Loading03Icon}
-              size={11}
+              size={13}
               className="animate-spin"
             />
           ) : failed ? (
-            <HugeiconsIcon icon={Cancel01Icon} size={11} />
+            <HugeiconsIcon icon={Cancel01Icon} size={13} />
           ) : (
             <span className="size-1.5 rounded-full bg-current opacity-60" />
           )}
         </span>
-        <span className="min-w-0 flex-1 truncate text-[12px] text-foreground/90">
+        <span className="min-w-0 flex-1 truncate text-[13px] font-medium">
           {label}
         </span>
-        <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
+        <span className="shrink-0 font-mono text-[11.5px] text-muted-foreground">
           {count} steps
         </span>
         <HugeiconsIcon
           icon={ArrowDown01Icon}
-          size={11}
+          size={12}
           className={cn(
             "shrink-0 text-muted-foreground/60 transition-transform",
             open && "rotate-180",
@@ -73,7 +75,7 @@ export function AgentToolGroup({
         />
       </button>
       {open ? (
-        <div className="mt-1 ml-7 max-h-96 space-y-0.5 overflow-y-auto rounded-md border border-border/40 bg-background/40 p-1">
+        <div className="mt-1 ml-[26px] max-h-96 space-y-0.5 overflow-y-auto">
           {children}
         </div>
       ) : null}

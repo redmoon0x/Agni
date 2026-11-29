@@ -32,7 +32,9 @@ export type ShortcutId =
   | "sidebar.toggle"
   | "editor.undo"
   | "editor.redo"
-  | "editor.split";
+  | "editor.split"
+  | "agent.find"
+  | "agent.newThread";
 
 export type ShortcutGroup =
   | "General"
@@ -41,7 +43,8 @@ export type ShortcutGroup =
   | "Terminal"
   | "Search"
   | "View"
-  | "Editor";
+  | "Editor"
+  | "Agents";
 
 export type KeyBinding = {
   key: string;
@@ -176,6 +179,20 @@ export const SHORTCUTS: Shortcut[] = [
     label: "Find in terminal",
     group: "Search",
     defaultBindings: [{ [MOD_PROP]: true, key: "f" }],
+  },
+  {
+    id: "agent.find",
+    label: "Find in agent thread",
+    group: "Search",
+    // Mod+F and Mod+Shift+F are taken by the terminal and the file search, so
+    // the agent thread gets its own chord.
+    defaultBindings: [{ [MOD_PROP]: true, alt: true, key: "f" }],
+  },
+  {
+    id: "agent.newThread",
+    label: "New agent thread",
+    group: "Agents",
+    defaultBindings: [{ [MOD_PROP]: true, shift: true, key: "a" }],
   },
   {
     id: "sidebar.toggle",

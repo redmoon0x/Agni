@@ -150,7 +150,7 @@ describe("reduceAcpFrame setup", () => {
 
   it("merges session/resume and keeps catalogs the agent did not resend", () => {
     const state = store({
-      commands: [{ name: "old" }],
+      commands: [{ name: "old", source: "agent" }],
       modelState: {
         currentModelId: "m1",
         availableModels: [{ modelId: "m1", name: "M1", description: null }],
@@ -178,7 +178,7 @@ describe("reduceAcpFrame setup", () => {
 
   it("replaces catalogs on session/load", () => {
     const state = store({
-      commands: [{ name: "old" }],
+      commands: [{ name: "old", source: "agent" }],
       modelState: {
         currentModelId: "m1",
         availableModels: [{ modelId: "m1", name: "M1", description: null }],
@@ -299,5 +299,80 @@ describe("reduceAcpFrame requests", () => {
         elicitationId: "e1",
       }).elicitation,
     ).toBeNull();
+  });
+
+  it("queues a second permission instead of overwriting the first", () => {
+    const first = {
+      id: 1,
+      sessionId: "s1",
+      toolCallId: null,
+      title: "First",
+      description: null,
+      subject: null,
+      options: [{ optionId: "ok", name: "Allow", kind: "allow_once" }],
+    };
+    const second = { ...first, id: 2, title: "Second" };
+    let state = store();
+    state = reduceAcpFrame(state, {
+      kind: "request",
+      request: "permission",
+      value: first,
+    });
+    state = reduceAcpFrame(state, {
+      kind: "request",
+      request: "permission",
+      value: second,
+    });
+    // The first must stay visible: it owns the id the agent is blocked on.
+    expect(state.permission?.title).toBe("First");
+    expect(state.pendingPermissions.map((entry) => entry.title)).toEqual([
+      "Second",
+    ]);
+  });
+
+  it("queues a second elicitation instead of dropping it", () => {
+    const second = { ...urlElicitation, id: 9, elicitationId: "e2" };
+    let state = store({ elicitation: urlElicitation });
+    state = reduceAcpFrame(state, {
+      kind: "request",
+      request: "elicitation",
+      value: second,
+    });
+    expect(state.elicitation).toBe(urlElicitation);
+    expect(state.pendingElicitations).toHaveLength(1);
+  });
+
+  it("promotes a queued elicitation when the shown one completes", () => {
+    const second = { ...urlElicitation, id: 9, elicitationId: "e2" };
+    let state = store({ elicitation: urlElicitation });
+    state = reduceAcpFrame(state, {
+      kind: "request",
+      request: "elicitation",
+      value: second,
+    });
+    state = reduceAcpFrame(state, {
+      kind: "request",
+      request: "elicitation/complete",
+      elicitationId: "e1",
+    });
+    expect(state.elicitation?.id).toBe(9);
+    expect(state.pendingElicitations).toHaveLength(0);
+  });
+
+  it("completes a queued elicitation without disturbing the shown one", () => {
+    const second = { ...urlElicitation, id: 9, elicitationId: "e2" };
+    let state = store({ elicitation: urlElicitation });
+    state = reduceAcpFrame(state, {
+      kind: "request",
+      request: "elicitation",
+      value: second,
+    });
+    state = reduceAcpFrame(state, {
+      kind: "request",
+      request: "elicitation/complete",
+      elicitationId: "e2",
+    });
+    expect(state.elicitation).toBe(urlElicitation);
+    expect(state.pendingElicitations).toHaveLength(0);
   });
 });

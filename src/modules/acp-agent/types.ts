@@ -20,6 +20,13 @@ export type AcpSessionConfig = {
   initialModel?: string | null;
   /** Harness instance (account) this session belongs to. */
   profileId?: string | null;
+  /**
+   * Distinguishes sibling sessions on the same agent, cwd and profile: side
+   * threads (`btw`) and agent-spawned threads. Empty for the main thread.
+   */
+  variant?: string | null;
+  /** Agent-spawn depth, forwarded to the bridge grant (main thread is 0). */
+  spawnDepth?: number;
   /** Profile environment; literal values or keychain references. */
   profileEnv?: { name: string; value?: string; secret?: string }[];
   /** Profile-specific launch args (Hermes `-p <name>`). */
@@ -160,6 +167,9 @@ export type AcpPermissionRequest = {
   description: string | null;
   subject: AcpPermissionSubject | null;
   options: AcpPermissionOption[];
+  /** Process generation and prompt that raised this request. */
+  runGeneration?: number;
+  promptId?: number | null;
 };
 
 export type AcpElicitationChoice = {
@@ -186,6 +196,8 @@ export type AcpElicitationField = {
   required: boolean;
   choices: AcpElicitationChoice[];
   defaultValue?: string | number | boolean | (string | number | boolean)[];
+  /** Masked input: the agent asked for a credential, so it is never shown. */
+  secret: boolean;
 };
 
 /** Where an elicitation is anchored: a session/tool call, or a bare JSON-RPC
@@ -202,6 +214,8 @@ export type AcpElicitationRequest =
       message: string;
       title: string | null;
       fields: AcpElicitationField[];
+      runGeneration?: number;
+      promptId?: number | null;
     }
   | {
       mode: "url";
@@ -211,6 +225,8 @@ export type AcpElicitationRequest =
       title: string | null;
       url: string;
       elicitationId: string;
+      runGeneration?: number;
+      promptId?: number | null;
     }
   | {
       /** `_`-prefixed or future mode: preserved raw, never rendered as a
@@ -221,6 +237,8 @@ export type AcpElicitationRequest =
       message: string;
       rawMode: string;
       value: Record<string, unknown>;
+      runGeneration?: number;
+      promptId?: number | null;
     };
 
 export type AcpUsage = {
@@ -242,6 +260,8 @@ export type AcpCommand = {
   name: string;
   description?: string;
   inputHint?: string;
+  /** Harness-provided or synthesized by Agni (for example `/btw`). */
+  source: "agent" | "agni";
 };
 
 export type AcpAgentInfo = {
@@ -369,7 +389,13 @@ export type AcpState = {
   /** v2 `plan_update.planId`. Null when the agent reports an unkeyed v1 plan. */
   planId: string | null;
   permission: AcpPermissionRequest | null;
+  /**
+   * Requests that arrived while one was already awaiting input, in arrival
+   * order. Each carries its own JSON-RPC id, so they must never be dropped.
+   */
+  pendingPermissions: AcpPermissionRequest[];
   elicitation: AcpElicitationRequest | null;
+  pendingElicitations: AcpElicitationRequest[];
   usage: AcpUsage | null;
   commands: AcpCommand[];
   configOptions: AcpConfigOption[];
@@ -406,7 +432,9 @@ export const INITIAL_ACP_STATE: AcpState = {
   plan: [],
   planId: null,
   permission: null,
+  pendingPermissions: [],
   elicitation: null,
+  pendingElicitations: [],
   usage: null,
   commands: [],
   configOptions: [],

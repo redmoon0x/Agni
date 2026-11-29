@@ -1,7 +1,7 @@
 import type { AcpMode, AcpModeState } from "@/modules/acp-agent/types";
 
 /**
- * Agni's four provider-agnostic permission modes. ACP harnesses name their
+ * Agni's five provider-agnostic permission modes. ACP harnesses name their
  * modes differently (or omit some), so we resolve a desired policy onto the
  * closest mode the agent actually advertises instead of showing a dead option.
  */
@@ -9,6 +9,7 @@ export type AgniRuntimeMode =
   | "supervised"
   | "accept-edits"
   | "auto"
+  | "plan"
   | "full-access";
 
 export type RuntimeModeDescriptor = {
@@ -34,6 +35,11 @@ export const AGNI_RUNTIME_MODES: readonly RuntimeModeDescriptor[] = [
     description: "Run edits and commands; ask only for risky actions.",
   },
   {
+    id: "plan",
+    label: "Plan",
+    description: "Read and research only; edits and commands are declined.",
+  },
+  {
     id: "full-access",
     label: "Full access",
     description: "Never ask. Use only in sandboxes you trust.",
@@ -54,7 +60,7 @@ export function parseAgniRuntimeMode(value: unknown): AgniRuntimeMode | null {
 
 /** Aliases agents use for each policy, most-specific first. */
 const MODE_ALIASES: Record<AgniRuntimeMode, readonly string[]> = {
-  supervised: ["supervised", "default", "manual", "ask", "plan", "read-only"],
+  supervised: ["supervised", "default", "manual", "ask"],
   "accept-edits": [
     "accept-edits",
     "accept_edits",
@@ -73,12 +79,23 @@ const MODE_ALIASES: Record<AgniRuntimeMode, readonly string[]> = {
     "bypass",
     "bypass-permissions",
   ],
+  plan: ["plan", "plan-mode", "read-only", "readonly"],
+};
+
+/** Higher is stricter. A fallback may only move up this scale. */
+const STRICTNESS: Record<AgniRuntimeMode, number> = {
+  plan: 4,
+  supervised: 3,
+  "accept-edits": 2,
+  auto: 1,
+  "full-access": 0,
 };
 
 const FALLBACK_ORDER: Record<AgniRuntimeMode, readonly AgniRuntimeMode[]> = {
-  supervised: ["accept-edits", "auto", "full-access"],
-  "accept-edits": ["supervised", "auto", "full-access"],
-  auto: ["accept-edits", "full-access", "supervised"],
+  plan: [],
+  supervised: [],
+  "accept-edits": ["supervised"],
+  auto: ["accept-edits", "supervised"],
   "full-access": ["auto", "accept-edits", "supervised"],
 };
 
@@ -98,6 +115,8 @@ export type ResolvedRuntimeMode = {
   mode: string | null;
   /** True when the agent cannot express the requested policy exactly. */
   changed: boolean;
+  /** Plan has no native mode here; Agni enforces it per permission request. */
+  clientEnforced?: true;
 };
 
 export type RuntimeModeFlavor = {
@@ -117,7 +136,9 @@ export function resolveCompatibleRuntimeMode(
   flavor?: RuntimeModeFlavor,
 ): ResolvedRuntimeMode {
   if (!available || available.availableModes.length === 0) {
-    return { mode: null, changed: true };
+    return desired === "plan"
+      ? { mode: null, changed: false, clientEnforced: true }
+      : { mode: null, changed: true };
   }
 
   const declared = flavor?.sessionModeForPolicy?.[desired] ?? null;
@@ -126,14 +147,19 @@ export function resolveCompatibleRuntimeMode(
     if (exact) return { mode: exact.id, changed: false };
   }
 
-  for (const [index, policy] of [desired, ...FALLBACK_ORDER[desired]].entries()) {
+  for (const policy of [desired, ...FALLBACK_ORDER[desired]]) {
+    if (STRICTNESS[policy] < STRICTNESS[desired]) continue;
     for (const alias of MODE_ALIASES[policy]) {
       const match = available.availableModes.find((mode) => matches(mode, alias));
-      if (match) return { mode: match.id, changed: index > 0 || policy !== desired };
+      if (match) {
+        return { mode: match.id, changed: policy !== desired };
+      }
     }
   }
 
-  return { mode: null, changed: true };
+  return desired === "plan"
+    ? { mode: null, changed: false, clientEnforced: true }
+    : { mode: null, changed: true };
 }
 
 /** Runtime mode id the agent is currently in, normalized to an Agni policy. */

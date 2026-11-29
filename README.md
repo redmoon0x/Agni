@@ -34,7 +34,7 @@
 
 ### Agent panel, built in
 - A native AI pair-programmer panel, not a bolted-on chat widget -- steer it mid-run or queue a follow-up for later
-- Switch between Pi, OpenCode, and Kilo Code (via the Agent Client Protocol) from the panel header, one process at a time
+- Switch between Pi and six ACP harnesses (OpenCode, Kilo Code, CommandCode, Claude Code, Hermes, and any custom ACP command) from the panel header, with concurrent sessions per agent, profile and workspace
 - Model and thinking-level picker, session history, fork / clone / rename / export
 - `@file` mentions pull any workspace file into context as you type
 - Attach images straight into the conversation

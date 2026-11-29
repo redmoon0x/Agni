@@ -154,6 +154,106 @@ pub fn list_subdirs(
     Ok(dirs)
 }
 
+#[derive(Serialize)]
+pub struct FolderContextEntry {
+    /// Path relative to the folder, `/`-separated.
+    pub path: String,
+    pub dir: bool,
+}
+
+/// Directory names that are never useful orientation and can be huge.
+const CONTEXT_SKIPPED_DIRS: &[&str] = &[
+    "node_modules",
+    "target",
+    "dist",
+    "build",
+    "out",
+    ".git",
+    ".next",
+    ".turbo",
+    ".venv",
+    "venv",
+    "__pycache__",
+    "coverage",
+    "vendor",
+    ".cache",
+];
+
+const CONTEXT_MAX_DEPTH: usize = 3;
+const CONTEXT_MAX_ENTRIES: usize = 240;
+
+/// A shallow, bounded tree for folder context attachments: sorted, directories
+/// first, hidden and build directories skipped. Caps are enforced here so the
+/// agent never receives a prompt block larger than the declared budget.
+#[tauri::command]
+pub fn fs_folder_context(
+    path: String,
+    workspace: Option<WorkspaceEnv>,
+) -> Result<Vec<FolderContextEntry>, String> {
+    let workspace = WorkspaceEnv::from_option(workspace);
+    let root = resolve_path(&path, &workspace);
+    if !root.is_dir() {
+        return Err(format!("not a directory: {}", root.display()));
+    }
+
+    let mut out: Vec<FolderContextEntry> = Vec::new();
+    let mut stack: Vec<(std::path::PathBuf, Vec<String>)> = vec![(root.clone(), Vec::new())];
+
+    while let Some((dir, segments)) = stack.pop() {
+        if out.len() >= CONTEXT_MAX_ENTRIES {
+            break;
+        }
+        let read = match std::fs::read_dir(&dir) {
+            Ok(read) => read,
+            Err(_) => continue,
+        };
+        let mut children: Vec<(String, bool)> = Vec::new();
+        for entry in read.filter_map(Result::ok) {
+            let Some(name) = entry.file_name().into_string().ok() else {
+                continue;
+            };
+            let Ok(meta) = std::fs::metadata(entry.path()) else {
+                continue;
+            };
+            if is_hidden_name(&name, &meta) {
+                continue;
+            }
+            let is_dir = meta.is_dir();
+            if is_dir && CONTEXT_SKIPPED_DIRS.contains(&name.as_str()) {
+                continue;
+            }
+            children.push((name, is_dir));
+        }
+        children.sort_by(|a, b| {
+            b.1.cmp(&a.1)
+                .then_with(|| a.0.to_lowercase().cmp(&b.0.to_lowercase()))
+        });
+
+        // Push subdirectories in reverse so the depth-first output stays sorted.
+        let depth = segments.len();
+        let mut subdirs: Vec<(std::path::PathBuf, Vec<String>)> = Vec::new();
+        for (name, is_dir) in children {
+            if out.len() >= CONTEXT_MAX_ENTRIES {
+                break;
+            }
+            let mut child_segments = segments.clone();
+            child_segments.push(name.clone());
+            out.push(FolderContextEntry {
+                path: child_segments.join("/"),
+                dir: is_dir,
+            });
+            if is_dir && depth + 1 < CONTEXT_MAX_DEPTH {
+                subdirs.push((dir.join(&name), child_segments));
+            }
+        }
+        for item in subdirs.into_iter().rev() {
+            stack.push(item);
+        }
+    }
+
+    Ok(out)
+}
+
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
@@ -201,5 +301,39 @@ mod tests {
         fs::write(&file, b"x").expect("write file");
         let meta = fs::metadata(&file).expect("stat file");
         assert!(!is_hidden_name("readme.txt", &meta));
+    }
+
+    #[test]
+    fn folder_context_skips_hidden_and_build_dirs_and_caps_depth() {
+        let dir = tempdir("context");
+        fs::create_dir_all(dir.join("src/deep/deeper/deepest")).expect("mkdir");
+        fs::create_dir_all(dir.join("node_modules/pkg")).expect("mkdir");
+        fs::write(dir.join("src/App.tsx"), b"x").expect("write");
+        fs::write(dir.join("src/deep/file.ts"), b"x").expect("write");
+        fs::write(dir.join("node_modules/pkg/index.js"), b"x").expect("write");
+        fs::write(dir.join("README.md"), b"x").expect("write");
+        fs::write(dir.join(".env"), b"x").expect("write");
+
+        let entries = fs_folder_context(dir.to_string_lossy().to_string(), None).expect("walk");
+        let paths: Vec<&str> = entries.iter().map(|e| e.path.as_str()).collect();
+        assert!(paths.contains(&"src"));
+        assert!(paths.contains(&"src/deep/file.ts"));
+        assert!(!paths.iter().any(|p| p.starts_with("node_modules")));
+        assert!(!paths.iter().any(|p| p.starts_with('.')));
+        assert!(!paths
+            .iter()
+            .any(|p| p.starts_with("src/deep/deeper/deepest")));
+        assert!(entries.iter().all(|e| e.path.split('/').count() <= 3));
+    }
+
+    #[test]
+    fn folder_context_caps_entry_count() {
+        let dir = tempdir("context-cap");
+        fs::create_dir_all(dir.join("files")).expect("mkdir");
+        for index in 0..300 {
+            fs::write(dir.join(format!("files/f{index}.ts")), b"x").expect("write");
+        }
+        let entries = fs_folder_context(dir.to_string_lossy().to_string(), None).expect("walk");
+        assert_eq!(entries.len(), CONTEXT_MAX_ENTRIES);
     }
 }

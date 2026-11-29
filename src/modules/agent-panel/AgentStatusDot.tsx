@@ -9,12 +9,27 @@ import type { AgentTabRunStatus } from "@/modules/agent-panel/lib/agentTabStatus
 export function AgentStatusDot({
   status,
   unread,
+  interrupted = false,
   className,
 }: {
   status: AgentTabRunStatus;
   unread: number;
+  interrupted?: boolean;
   className?: string;
 }) {
+  if (interrupted) {
+    return (
+      <span
+        role="status"
+        aria-label="Agent turn interrupted"
+        title="Interrupted by restart"
+        className={cn(
+          "size-1.5 shrink-0 rounded-full border border-amber-500 bg-amber-500/20",
+          className,
+        )}
+      />
+    );
+  }
   if (status === "working") {
     return (
       <span

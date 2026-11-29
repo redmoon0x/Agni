@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AgentId } from "@/modules/settings/store";
-import { workspaceScopeKey, type WorkspaceEnv } from "@/modules/workspace";
+import { type WorkspaceEnv, workspaceScopeKey } from "@/modules/workspace";
 
 export function agentTabKey(
   agent: AgentId,
   cwd: string | null,
   workspace: WorkspaceEnv,
 ): string {
-  const root = (cwd ?? "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+  const root = (cwd ?? "")
+    .replace(/\\/g, "/")
+    .replace(/\/+$/, "")
+    .toLowerCase();
   return `${agent}:${root}:${workspaceScopeKey(workspace)}`;
 }
 
@@ -111,6 +114,13 @@ export type AgentTab = {
   initialPrompt?: string | null;
   /** Harness instance (account) this tab runs. */
   profileId?: string | null;
+  /**
+   * Sibling-thread discriminator: `btw` for a side question, `spawn:<n>` for a
+   * thread an agent opened. Empty or absent for the main thread.
+   */
+  variant?: string | null;
+  /** How many agent-requested spawns deep this thread is (main thread is 0). */
+  spawnDepth?: number;
 };
 
 export type Tab =
@@ -526,17 +536,19 @@ export function useTabs() {
       initialPrompt?: string | null;
       title?: string;
       profileId?: string | null;
+      /** Sibling-thread discriminator (`btw`, `spawn:<n>`). */
+      variant?: string | null;
+      /** Spawn depth for agent-requested threads. */
+      spawnDepth?: number;
       /** Agent tabs usually live in the right dock, not the workspace. */
       focus?: boolean;
     }) => {
       const focus = spec.focus !== false;
       const key = `${agentTabKey(spec.agent, spec.cwd, spec.workspace)}:${
         spec.profileId ?? ""
-      }:${spec.initialModel ?? ""}`;
+      }:${spec.initialModel ?? ""}:${spec.variant ?? ""}`;
       const curr = tabsRef.current;
-      const existing = curr.find(
-        (t) => t.kind === "agent" && t.key === key,
-      );
+      const existing = curr.find((t) => t.kind === "agent" && t.key === key);
       if (existing) {
         if (focus) setActiveId(existing.id);
         return existing.id;
@@ -555,6 +567,8 @@ export function useTabs() {
           initialModel: spec.initialModel ?? null,
           initialPrompt: spec.initialPrompt ?? null,
           profileId: spec.profileId ?? null,
+          variant: spec.variant ?? null,
+          spawnDepth: spec.spawnDepth ?? 0,
         } satisfies AgentTab,
       ];
       tabsRef.current = nextTabs;

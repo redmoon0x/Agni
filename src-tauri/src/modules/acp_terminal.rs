@@ -105,10 +105,7 @@ pub fn acp_terminal_create(
         cwd.as_deref().map(Path::new),
         limit,
     )?;
-    let id = format!(
-        "term_{}",
-        state.next_id.fetch_add(1, Ordering::Relaxed) + 1
-    );
+    let id = format!("term_{}", state.next_id.fetch_add(1, Ordering::Relaxed) + 1);
     state
         .terminals
         .lock()
@@ -151,7 +148,10 @@ pub async fn acp_terminal_wait_for_exit(
                 return Ok(exit);
             }
         }
-        tokio::time::sleep(WAIT_POLL.min(deadline.saturating_duration_since(tokio::time::Instant::now()))).await;
+        tokio::time::sleep(
+            WAIT_POLL.min(deadline.saturating_duration_since(tokio::time::Instant::now())),
+        )
+        .await;
         if tokio::time::Instant::now() >= deadline {
             return Err(format!(
                 "The ACP terminal did not exit within {} minutes",
@@ -247,7 +247,10 @@ fn validate_env(env: Vec<EnvVariable>) -> Result<Vec<EnvVariable>, String> {
 }
 
 fn validate_cwd(cwd: Option<String>) -> Result<Option<String>, String> {
-    let Some(cwd) = cwd.map(|value| value.trim().to_string()).filter(|v| !v.is_empty()) else {
+    let Some(cwd) = cwd
+        .map(|value| value.trim().to_string())
+        .filter(|v| !v.is_empty())
+    else {
         return Ok(None);
     };
     let path = Path::new(&cwd);
@@ -255,7 +258,9 @@ fn validate_cwd(cwd: Option<String>) -> Result<Option<String>, String> {
         return Err("The terminal working directory must be an absolute path".into());
     }
     if !path.is_dir() {
-        return Err(format!("The terminal working directory does not exist: {cwd}"));
+        return Err(format!(
+            "The terminal working directory does not exist: {cwd}"
+        ));
     }
     Ok(Some(cwd))
 }
@@ -285,9 +290,10 @@ fn spawn_terminal(
     configure_process_group(&mut command);
     crate::modules::proc::hide_console(&mut command);
 
-    let child = Arc::new(SharedChild::spawn(&mut command).map_err(|error| {
-        format!("Could not run `{program}`: {error}")
-    })?);
+    let child = Arc::new(
+        SharedChild::spawn(&mut command)
+            .map_err(|error| format!("Could not run `{program}`: {error}"))?,
+    );
     let stdout = child
         .take_stdout()
         .ok_or_else(|| cleanup(&child, "The command stdout was unavailable"))?;
@@ -492,8 +498,8 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn runs_a_command_and_reports_exit() {
-        let entry = spawn_terminal("echo", &["hello".into()], &[], None, 64 * 1024)
-            .expect("spawn echo");
+        let entry =
+            spawn_terminal("echo", &["hello".into()], &[], None, 64 * 1024).expect("spawn echo");
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         loop {
             let shared = entry.shared.lock().unwrap();

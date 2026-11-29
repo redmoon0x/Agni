@@ -21,6 +21,7 @@ import {
   TERMINAL_FONT_SIZES,
   TERMINAL_SCROLLBACK_PRESETS,
   setAgentNotifications,
+  setAgentBridgeTools,
   setAutostart,
   setEditorAutoSave,
   setEditorAutoSaveDelay,
@@ -90,6 +91,7 @@ export function GeneralSection() {
   const zoomLevel = usePreferencesStore((s) => s.zoomLevel);
   const agentNotifications = usePreferencesStore((s) => s.agentNotifications);
   const promptSounds = usePreferencesStore((s) => s.promptSounds);
+  const agentBridgeTools = usePreferencesStore((s) => s.agentBridgeTools);
 
   useEffect(() => {
     let alive = true;
@@ -370,6 +372,15 @@ export function GeneralSection() {
               <SelectItem value="sound">Sound</SelectItem>
             </SelectContent>
           </Select>
+        </SettingRow>
+        <SettingRow
+          title="Agent app tools"
+          description="Let agents running in Agni read your workspace context, open files and diffs, and ask you questions, through a loopback-only tool server. Off by default."
+        >
+          <Switch
+            checked={agentBridgeTools}
+            onCheckedChange={(v) => void setAgentBridgeTools(v)}
+          />
         </SettingRow>
       </div>
 

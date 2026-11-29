@@ -1,6 +1,6 @@
 import { Cancel01Icon, PlayIcon, Tick02Icon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
-import { useState, useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import type { QueuedPrompt } from "@/modules/agent-ui/lib/promptQueue";
 
@@ -21,8 +21,8 @@ export function AgentQueuedRuns({
 }) {
   if (items.length === 0) return null;
   return (
-    <div className="mx-2 mb-1 space-y-1">
-      <div className="px-1 text-[9px] font-medium tracking-wide text-muted-foreground/60 uppercase">
+    <div className="mx-4 mb-1.5 space-y-1">
+      <div className="px-1 text-[10.5px] font-medium tracking-wide text-muted-foreground/70 uppercase">
         Queued · {items.length}
       </div>
       {items.map((item) => (
@@ -64,10 +64,10 @@ function QueuedRow({
   };
 
   return (
-    <div className="group/queued flex items-center gap-1.5 rounded-md border border-border/50 bg-foreground/[0.02] px-1.5 py-1">
+    <div className="group/queued flex items-center gap-2 rounded-md border border-border/50 bg-foreground/[0.02] px-2 py-1.5">
       <span
         className={cn(
-          "shrink-0 rounded-sm px-1 py-0.5 text-[8.5px] uppercase",
+          "shrink-0 rounded-sm px-1 py-0.5 text-[9.5px] uppercase",
           item.mode === "steer"
             ? "bg-primary/15 text-primary"
             : "bg-foreground/[0.07] text-muted-foreground",
@@ -91,13 +91,13 @@ function QueuedRow({
               setEditing(false);
             }
           }}
-          className="min-w-0 flex-1 bg-transparent text-[11px] outline-none"
+          className="min-w-0 flex-1 bg-transparent text-[12px] outline-none"
         />
       ) : (
         <button
           type="button"
           onClick={() => setEditing(true)}
-          className="min-w-0 flex-1 truncate text-left text-[11px] text-foreground/80"
+          className="min-w-0 flex-1 truncate text-left text-[12px] text-foreground/80"
           title={item.text}
         >
           {item.text}

@@ -1,33 +1,55 @@
 import {
   Add01Icon,
   ArrowDown01Icon,
+  BoundingBoxIcon,
   ChartHistogramIcon,
   Chat01Icon,
+  Clock01Icon,
   Search01Icon,
   Settings01Icon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { useEffect, useMemo, useState } from "react";
+import { AgentHistoryPanel } from "@/modules/agent-panel/AgentHistoryPanel";
 import { AgentSessionRow } from "@/modules/agent-panel/AgentSessionRow";
 import { useAgentTabStatus } from "@/modules/agent-panel/lib/agentTabStatus";
 import {
   filterThreads,
   groupThreads,
-  threadTitle,
   type ThreadGroup,
+  threadStatusPriority,
+  threadTitle,
 } from "@/modules/agent-panel/lib/threads";
-import { orderThreadKeys, useThreadUiStore } from "@/modules/agent-panel/lib/threadUiStore";
+import {
+  orderThreadKeys,
+  useThreadUiStore,
+} from "@/modules/agent-panel/lib/threadUiStore";
+import { DesignDialog } from "@/modules/design-canvas";
+import { ProjectSwitcher } from "@/modules/projects/ProjectSwitcher";
 import { openSettingsWindow } from "@/modules/settings/openSettingsWindow";
+import type { AgentId } from "@/modules/settings/store";
 import type { AgentTab } from "@/modules/tabs/lib/useTabs";
 
 type Props = {
   cwd: string | null;
+  /** Switches workspace when needed, then makes the project active. */
+  onSelectProject: (id: string) => void;
   agentTabs: AgentTab[];
   activeTabId: number | null;
   onActivateTab: (id: number) => void;
   onCloseTab: (id: number) => void;
   /** Reveals the agent panel and opens its harness picker. */
   onNewSession: () => void;
+  /** Opens a sibling thread rooted in a new worktree. */
+  onNewThreadAtPath: (tab: AgentTab, path: string) => void;
+  /** Resumes a recorded session in a thread for the same harness. */
+  onResumeSession: (
+    agent: AgentId,
+    sessionId: string,
+    cwd: string | null,
+  ) => void;
+  /** Opens a design artboard in the HTML preview tab. */
+  onOpenArtboard: (path: string) => void;
 };
 
 /**
@@ -41,10 +63,16 @@ export function ThreadsSidebar({
   agentTabs,
   activeTabId,
   onActivateTab,
+  onSelectProject,
   onCloseTab,
   onNewSession,
+  onNewThreadAtPath,
+  onResumeSession,
+  onOpenArtboard,
 }: Props) {
   const [query, setQuery] = useState("");
+  const [showHistory, setShowHistory] = useState(false);
+  const [designOpen, setDesignOpen] = useState(false);
   const titles = useAgentTabStatus((state) => state.tabs);
   const pinned = useThreadUiStore((state) => state.pinned);
   const customTitles = useThreadUiStore((state) => state.titles);
@@ -76,6 +104,10 @@ export function ThreadsSidebar({
         group.tabs.map((tab) => tab.key),
         order,
         pinned,
+        (key) => {
+          const tab = byKey.get(key);
+          return threadStatusPriority(tab ? titles[tab.id] : undefined);
+        },
       );
       return {
         ...group,
@@ -85,7 +117,7 @@ export function ThreadsSidebar({
         }),
       };
     });
-  }, [agentTabs, order, pinned]);
+  }, [agentTabs, order, pinned, titles]);
 
   const visible = useMemo(
     () => filterThreads(groups, query, titleOf),
@@ -96,6 +128,16 @@ export function ThreadsSidebar({
     [agentTabs, pinned],
   );
 
+  if (showHistory) {
+    return (
+      <AgentHistoryPanel
+        cwd={cwd}
+        onClose={() => setShowHistory(false)}
+        onResume={onResumeSession}
+      />
+    );
+  }
+
   return (
     <div className="flex h-full min-h-0 flex-col bg-card">
       <div className="flex h-10 shrink-0 items-center gap-2 border-b border-border/60 px-2.5">
@@ -103,7 +145,9 @@ export function ThreadsSidebar({
           <HugeiconsIcon icon={Chat01Icon} size={13} strokeWidth={1.8} />
         </span>
         <div className="min-w-0">
-          <p className="text-[13px] font-semibold text-foreground/90">Threads</p>
+          <p className="text-[13px] font-semibold text-foreground/90">
+            Threads
+          </p>
           <p className="text-[11px] text-muted-foreground">
             {agentTabs.length} open
           </p>
@@ -111,12 +155,34 @@ export function ThreadsSidebar({
         <span className="flex-1" />
         <button
           type="button"
+          aria-label="Design artboards"
+          title="Design artboards"
+          onClick={() => setDesignOpen(true)}
+          className="grid size-7 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-foreground/[0.07] hover:text-foreground"
+        >
+          <HugeiconsIcon icon={BoundingBoxIcon} size={13} strokeWidth={1.8} />
+        </button>
+        <button
+          type="button"
+          aria-label="Past sessions"
+          title="Past sessions from your harnesses"
+          onClick={() => setShowHistory(true)}
+          className="grid size-7 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-foreground/[0.07] hover:text-foreground"
+        >
+          <HugeiconsIcon icon={Clock01Icon} size={13} strokeWidth={1.8} />
+        </button>
+        <button
+          type="button"
           aria-label="Token usage"
           title="Token usage"
           onClick={() => void openSettingsWindow("usage")}
           className="grid size-7 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-foreground/[0.07] hover:text-foreground"
         >
-          <HugeiconsIcon icon={ChartHistogramIcon} size={13} strokeWidth={1.8} />
+          <HugeiconsIcon
+            icon={ChartHistogramIcon}
+            size={13}
+            strokeWidth={1.8}
+          />
         </button>
         <button
           type="button"
@@ -138,6 +204,8 @@ export function ThreadsSidebar({
         </button>
       </div>
 
+      <ProjectSwitcher onSelectProject={onSelectProject} />
+
       <div className="shrink-0 px-2 pt-2">
         <div className="relative">
           <HugeiconsIcon
@@ -151,7 +219,7 @@ export function ThreadsSidebar({
             onChange={(event) => setQuery(event.target.value)}
             placeholder="Filter threads..."
             aria-label="Filter threads"
-            className="w-full rounded-md border border-border/60 bg-background/60 py-1 pl-7 pr-2 text-[11px] outline-none placeholder:text-muted-foreground/60 focus:border-ring/50"
+            className="w-full rounded-md border border-border/60 bg-background/60 py-1.5 pl-7 pr-2 text-[12px] outline-none placeholder:text-muted-foreground/60 focus:border-ring/50"
           />
         </div>
       </div>
@@ -189,7 +257,7 @@ export function ThreadsSidebar({
                   type="button"
                   onClick={() => toggleFolder(group.key)}
                   aria-expanded={!collapsed}
-                  className="group/folder flex w-full items-center gap-1.5 rounded px-1 pb-1 text-left text-[9.5px] font-semibold uppercase tracking-wider text-muted-foreground/70 transition-colors hover:text-foreground"
+                  className="group/folder flex w-full items-center gap-1.5 rounded px-1 pb-1 text-left text-[10.5px] font-semibold uppercase tracking-wider text-muted-foreground/70 transition-colors hover:text-foreground"
                 >
                   <span
                     aria-hidden
@@ -198,7 +266,11 @@ export function ThreadsSidebar({
                       transform: collapsed ? "rotate(-90deg)" : "none",
                     }}
                   >
-                    <HugeiconsIcon icon={ArrowDown01Icon} size={10} strokeWidth={2} />
+                    <HugeiconsIcon
+                      icon={ArrowDown01Icon}
+                      size={10}
+                      strokeWidth={2}
+                    />
                   </span>
                   <span className="truncate">{group.label}</span>
                   <span className="tabular-nums text-muted-foreground/50">
@@ -215,6 +287,7 @@ export function ThreadsSidebar({
                         title={titleOf(tab)}
                         onActivate={() => onActivateTab(tab.id)}
                         onClose={() => onCloseTab(tab.id)}
+                        onNewThreadAtPath={onNewThreadAtPath}
                       />
                     ))}
                   </div>
@@ -240,6 +313,12 @@ export function ThreadsSidebar({
           New thread
         </button>
       </div>
+      <DesignDialog
+        open={designOpen}
+        onOpenChange={setDesignOpen}
+        root={cwd}
+        onOpenArtboard={onOpenArtboard}
+      />
     </div>
   );
 }

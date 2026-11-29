@@ -28,6 +28,7 @@ import {
 import { usePreferencesStore } from "@/modules/settings/preferences";
 import { setInstalledAcpAgents } from "@/modules/settings/store";
 import { SectionHeader } from "../components/SectionHeader";
+import { CapabilityInventory } from "./CapabilityInventory";
 
 const REGISTRY_PAGE_URL =
   "https://agentclientprotocol.com/get-started/registry";
@@ -265,6 +266,8 @@ export function AcpDiscoverySection() {
       >
         Learn about the ACP Registry
       </button>
+
+      <CapabilityInventory />
     </div>
   );
 }

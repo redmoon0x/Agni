@@ -1,9 +1,9 @@
+import { describe, expect, it } from "vitest";
 import {
   defaultElicitationValues,
   elicitationContent,
   parseElicitationRequest,
 } from "@/modules/acp-agent/elicitation";
-import { describe, expect, it } from "vitest";
 
 const params = {
   mode: "form",
@@ -36,8 +36,16 @@ describe("ACP elicitation", () => {
         id: 4,
         title: "A question",
         fields: expect.arrayContaining([
-          expect.objectContaining({ name: "strategy", type: "select", required: true }),
-          expect.objectContaining({ name: "count", type: "integer", required: true }),
+          expect.objectContaining({
+            name: "strategy",
+            type: "select",
+            required: true,
+          }),
+          expect.objectContaining({
+            name: "count",
+            type: "integer",
+            required: true,
+          }),
           expect.objectContaining({ name: "enabled", type: "boolean" }),
         ]),
       }),
@@ -50,17 +58,50 @@ describe("ACP elicitation", () => {
     });
   });
 
+  it("marks credential prompts as secret", () => {
+    const request = parseElicitationRequest(9, {
+      mode: "form",
+      message: "Sign in",
+      requestedSchema: {
+        type: "object",
+        properties: {
+          token: { type: "string", title: "Token", format: "password" },
+          key: { type: "string", title: "Key", writeOnly: true },
+          note: { type: "string", title: "Note" },
+        },
+      },
+    });
+    const fields = request?.mode === "form" ? request.fields : [];
+    expect(fields.find((field) => field.name === "token")?.secret).toBe(true);
+    expect(fields.find((field) => field.name === "key")?.secret).toBe(true);
+    expect(fields.find((field) => field.name === "note")?.secret).toBe(false);
+  });
+
   it("validates required values and converts numeric fields", () => {
     const request = parseElicitationRequest(4, params);
     expect(request?.mode).toBe("form");
     const fields = request?.mode === "form" ? request.fields : [];
-    expect(elicitationContent(fields, { strategy: "string:safe", count: "3", enabled: false })).toEqual({
+    expect(
+      elicitationContent(fields, {
+        strategy: "string:safe",
+        count: "3",
+        enabled: false,
+      }),
+    ).toEqual({
       strategy: "safe",
       count: 3,
       enabled: false,
     });
-    expect(elicitationContent(fields, { strategy: "", count: "3", enabled: false })).toBeNull();
-    expect(elicitationContent(fields, { strategy: "string:safe", count: "no", enabled: false })).toBeNull();
+    expect(
+      elicitationContent(fields, { strategy: "", count: "3", enabled: false }),
+    ).toBeNull();
+    expect(
+      elicitationContent(fields, {
+        strategy: "string:safe",
+        count: "no",
+        enabled: false,
+      }),
+    ).toBeNull();
   });
 
   it("parses URL mode and rejects unsafe or incomplete requests", () => {
@@ -145,7 +186,9 @@ describe("ACP elicitation", () => {
     });
     const fields = request?.mode === "form" ? request.fields : [];
     expect(fields[0]).toMatchObject({ name: "tools", type: "multiselect" });
-    expect(defaultElicitationValues(fields)).toEqual({ tools: ["string:read"] });
+    expect(defaultElicitationValues(fields)).toEqual({
+      tools: ["string:read"],
+    });
     expect(
       elicitationContent(fields, { tools: ["string:read", "string:write"] }),
     ).toEqual({ tools: ["read", "write"] });
@@ -162,8 +205,8 @@ describe("ACP elicitation", () => {
     ).toMatchObject({
       scope: { kind: "session", sessionId: "s1", toolCallId: "call-1" },
     });
-    expect(parseElicitationRequest(1, { ...params, requestId: 77 })).toMatchObject(
-      { scope: { kind: "request", requestId: 77 } },
-    );
+    expect(
+      parseElicitationRequest(1, { ...params, requestId: 77 }),
+    ).toMatchObject({ scope: { kind: "request", requestId: 77 } });
   });
 });

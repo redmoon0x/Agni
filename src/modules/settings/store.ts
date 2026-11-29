@@ -26,6 +26,10 @@ import {
   type AgentProfile,
   parseAgentProfiles,
 } from "@/modules/agent-panel/lib/profile";
+import {
+  parseProjects,
+  type ProjectEntry,
+} from "@/modules/projects/lib/registry";
 import type { KeyBinding, ShortcutId } from "@/modules/shortcuts/shortcuts";
 
 export type ThemePref = "system" | "light" | "dark";
@@ -107,6 +111,10 @@ export type Preferences = {
   theme: ThemePref;
   themeId: string;
   lastProjectRoot: string | null;
+  /** Open projects, each with its own root and workspace. */
+  projects: ProjectEntry[];
+  /** The project whose root drives the explorer and path-scoped surfaces. */
+  activeProjectId: string | null;
   backgroundKind: BackgroundKind;
   backgroundImageId: string | null;
   backgroundOpacity: number;
@@ -145,12 +153,16 @@ export type Preferences = {
   agentPanelMode: AgentPanelMode;
   promptSounds: PromptSoundPref;
   promptHistoryEnabled: boolean;
+  /** Expose Agni to agents it launches as MCP tools (`agni_*`). */
+  agentBridgeTools: boolean;
 };
 
 const STORE_PATH = "agni-settings.json";
 const KEY_THEME = "theme";
 const KEY_THEME_ID = "themeId";
 const KEY_LAST_PROJECT_ROOT = "lastProjectRoot";
+const KEY_PROJECTS = "projects";
+const KEY_ACTIVE_PROJECT_ID = "activeProjectId";
 const KEY_BG_KIND = "backgroundKind";
 const KEY_BG_IMAGE_ID = "backgroundImageId";
 const KEY_BG_OPACITY = "backgroundOpacity";
@@ -185,6 +197,7 @@ const KEY_AGENT_MODEL = "agentModel";
 const KEY_AGENT_PANEL_MODE = "agentPanelMode";
 const KEY_PROMPT_SOUNDS = "promptSounds";
 const KEY_PROMPT_HISTORY_ENABLED = "promptHistoryEnabled";
+const KEY_AGENT_BRIDGE_TOOLS = "agentBridgeTools";
 
 export const TERMINAL_FONT_SIZE_DEFAULT = 14;
 export const TERMINAL_FONT_SIZE_MIN = 8;
@@ -205,6 +218,8 @@ export const DEFAULT_PREFERENCES: Preferences = {
   theme: "system",
   themeId: DEFAULT_THEME_ID,
   lastProjectRoot: null,
+  projects: [],
+  activeProjectId: null,
   backgroundKind: "none",
   backgroundImageId: null,
   backgroundOpacity: 0.5,
@@ -238,6 +253,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   agentPanelMode: "focus",
   promptSounds: "off",
   promptHistoryEnabled: true,
+  agentBridgeTools: false,
 };
 
 const store = new LazyStore(STORE_PATH, { defaults: {}, autoSave: 200 });
@@ -260,6 +276,10 @@ export async function loadPreferences(): Promise<Preferences> {
     lastProjectRoot:
       get<string | null>(KEY_LAST_PROJECT_ROOT) ??
       DEFAULT_PREFERENCES.lastProjectRoot,
+    projects: parseProjects(get<unknown>(KEY_PROJECTS)),
+    activeProjectId:
+      get<string | null>(KEY_ACTIVE_PROJECT_ID) ??
+      DEFAULT_PREFERENCES.activeProjectId,
     backgroundKind:
       get<BackgroundKind>(KEY_BG_KIND) ?? DEFAULT_PREFERENCES.backgroundKind,
     backgroundImageId:
@@ -342,6 +362,9 @@ export async function loadPreferences(): Promise<Preferences> {
     promptHistoryEnabled:
       get<boolean>(KEY_PROMPT_HISTORY_ENABLED) ??
       DEFAULT_PREFERENCES.promptHistoryEnabled,
+    agentBridgeTools:
+      get<boolean>(KEY_AGENT_BRIDGE_TOOLS) ??
+      DEFAULT_PREFERENCES.agentBridgeTools,
   };
 }
 
@@ -355,6 +378,14 @@ export async function setThemeId(value: string): Promise<void> {
 
 export async function setLastProjectRoot(value: string | null): Promise<void> {
   await writePref(KEY_LAST_PROJECT_ROOT, value);
+}
+
+export async function setProjects(value: ProjectEntry[]): Promise<void> {
+  await writePref(KEY_PROJECTS, value);
+}
+
+export async function setActiveProjectId(value: string | null): Promise<void> {
+  await writePref(KEY_ACTIVE_PROJECT_ID, value);
 }
 
 export const BG_OPACITY_RENDER_FACTOR = 0.5;
@@ -560,6 +591,10 @@ export async function setPromptHistoryEnabled(value: boolean): Promise<void> {
   await writePref(KEY_PROMPT_HISTORY_ENABLED, value);
 }
 
+export async function setAgentBridgeTools(value: boolean): Promise<void> {
+  await writePref(KEY_AGENT_BRIDGE_TOOLS, value);
+}
+
 export async function setPetId(value: string | null): Promise<void> {
   await writePref(KEY_PET_ID, value);
 }
@@ -583,6 +618,8 @@ export async function onPreferencesChange(
     [KEY_THEME]: "theme",
     [KEY_THEME_ID]: "themeId",
     [KEY_LAST_PROJECT_ROOT]: "lastProjectRoot",
+    [KEY_PROJECTS]: "projects",
+    [KEY_ACTIVE_PROJECT_ID]: "activeProjectId",
     [KEY_BG_KIND]: "backgroundKind",
     [KEY_BG_IMAGE_ID]: "backgroundImageId",
     [KEY_BG_OPACITY]: "backgroundOpacity",
@@ -616,6 +653,7 @@ export async function onPreferencesChange(
     [KEY_AGENT_PANEL_MODE]: "agentPanelMode",
     [KEY_PROMPT_SOUNDS]: "promptSounds",
     [KEY_PROMPT_HISTORY_ENABLED]: "promptHistoryEnabled",
+    [KEY_AGENT_BRIDGE_TOOLS]: "agentBridgeTools",
   };
   const unsubLocal = await store.onChange<unknown>((key, value) => {
     const mapped = map[key];

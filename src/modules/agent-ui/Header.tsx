@@ -52,7 +52,7 @@ export function AgentStatusPill({ status }: { status: AgentRunStatus }) {
   return (
     <span
       className={cn(
-        "flex shrink-0 items-center gap-1 rounded-full border px-1.5 py-px text-[10px] font-medium tracking-wide uppercase",
+        "flex shrink-0 items-center gap-1 rounded-full border px-1.5 py-px text-[10.5px] font-medium",
         pill.tone,
       )}
     >
@@ -74,7 +74,7 @@ export function AgentIconButton({
       title={label}
       aria-label={label}
       className={cn(
-        "rounded-md p-1 text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground disabled:opacity-40",
+        "grid size-7 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground disabled:opacity-40",
         className,
       )}
       {...props}
@@ -109,16 +109,14 @@ export function AgentHeader({
   actions?: ReactNode;
 }) {
   return (
-    <header className="shrink-0 border-b border-border/60 px-2.5">
-      <div className="flex h-9 items-center gap-2">
+    <header className="shrink-0 border-b border-border/60 px-3">
+      <div className="flex h-10 items-center gap-2">
         {picker ?? (
-          <span className="flex min-w-0 items-center gap-1.5">
+          <span className="flex min-w-0 items-center gap-2">
             <span className="grid size-6 shrink-0 place-items-center rounded-md border border-border/50 bg-background/50">
               {mark}
             </span>
-            <span className="truncate text-[13px] font-semibold tracking-wide uppercase">
-              {label}
-            </span>
+            <span className="truncate text-[13px] font-semibold">{label}</span>
           </span>
         )}
         {chips ? (
@@ -130,7 +128,7 @@ export function AgentHeader({
           <span className="flex shrink-0 items-center gap-0.5">{actions}</span>
         ) : null}
       </div>
-      <div className="flex h-5 items-center gap-1.5 pb-1 text-[11px] leading-none">
+      <div className="flex h-5 items-center gap-1.5 pb-1 text-[11.5px] leading-none">
         <span
           className={cn(
             "min-w-0 truncate",

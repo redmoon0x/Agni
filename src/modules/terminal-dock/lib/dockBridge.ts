@@ -10,7 +10,10 @@ export const RUN_IN_DOCK_RESULT_EVENT = "agni-run-in-dock-result";
 
 type DockHandle = {
   splitActive: (dir: SplitDir) => number | null;
+  hasLeaf: (id: number) => boolean;
 };
+
+let runLeaf: number | null = null;
 
 let handle: DockHandle | null = null;
 let opener: (() => void) | null = null;
@@ -32,8 +35,12 @@ export async function runInDockTerminalLocal(command: string): Promise<boolean> 
   opener?.();
   const current = handle;
   if (!current) return false;
-  const leafId = current.splitActive("col");
+  const leafId =
+    runLeaf !== null && current.hasLeaf(runLeaf)
+      ? runLeaf
+      : current.splitActive("col");
   if (leafId === null) return false;
+  runLeaf = leafId;
   try {
     await whenSessionReady(leafId);
   } catch {

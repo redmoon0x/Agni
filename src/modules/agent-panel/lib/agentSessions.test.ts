@@ -15,6 +15,9 @@ function record(patch: Partial<AgentSessionRecord> = {}): AgentSessionRecord {
     cwd: "D:/Agni",
     workspace: { kind: "local" },
     initialModel: null,
+    variant: null,
+    spawnDepth: 0,
+    inFlight: false,
     ...patch,
   };
 }
@@ -56,6 +59,17 @@ describe("parseAgentSessions", () => {
       sessions: [],
       activeKey: null,
     });
+  });
+
+  it("preserves whether a turn was in flight", () => {
+    expect(
+      parseAgentSessions({
+        sessions: [record({ key: "running", inFlight: true })],
+      }).sessions[0]?.inFlight,
+    ).toBe(true);
+    expect(
+      parseAgentSessions({ sessions: [record()] }).sessions[0]?.inFlight,
+    ).toBe(false);
   });
 });
 

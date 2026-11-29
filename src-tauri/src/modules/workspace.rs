@@ -34,6 +34,22 @@ impl WorkspaceRegistry {
         set.iter().any(|root| target.starts_with(root))
     }
 
+    /// Removes a previously authorized root. Returns true when it was present.
+    pub fn forget<P: AsRef<Path>>(&self, path: P) -> bool {
+        let Ok(canonical) = std::fs::canonicalize(path.as_ref()) else {
+            return false;
+        };
+        let mut set = self.roots.lock().expect("workspace registry poisoned");
+        let removed = set.remove(&canonical);
+        drop(set);
+        let mut cache = self
+            .canonical_cache
+            .lock()
+            .expect("canonical cache poisoned");
+        cache.remove(path.as_ref());
+        removed
+    }
+
     pub fn canonicalize_cached<P: AsRef<Path>>(&self, path: P) -> std::io::Result<PathBuf> {
         let key = path.as_ref().to_path_buf();
         {
@@ -131,6 +147,18 @@ pub async fn workspace_authorize(
     let resolved = resolve_path(&path, &workspace);
     let canonical = registry.authorize(&resolved).map_err(|e| e.to_string())?;
     Ok(crate::modules::fs::to_canon(&canonical))
+}
+
+/// Drops a root from the authorization set when a project is closed.
+#[tauri::command]
+pub async fn workspace_forget(
+    path: String,
+    workspace: Option<WorkspaceEnv>,
+    registry: tauri::State<'_, WorkspaceRegistry>,
+) -> Result<bool, String> {
+    let workspace = WorkspaceEnv::from_option(workspace);
+    let resolved = resolve_path(&path, &workspace);
+    Ok(registry.forget(&resolved))
 }
 
 #[tauri::command]
@@ -749,6 +777,17 @@ mod auth_tests {
         let err = authorize_spawn_cwd(&reg, Some(&s), &WorkspaceEnv::Local)
             .expect_err("symlink-escape must be rejected");
         assert!(err.contains("outside"), "got: {err}");
+    }
+
+    #[test]
+    fn forget_removes_authorized_root() {
+        let dir = tempdir("forget");
+        let reg = WorkspaceRegistry::default();
+        reg.authorize(&dir).expect("authorize root");
+        assert!(reg.is_authorized(&dir));
+        assert!(reg.forget(&dir));
+        assert!(!reg.is_authorized(&dir));
+        assert!(!reg.forget(&dir));
     }
 
     #[test]

@@ -1,15 +1,15 @@
+import type { InstalledAcpAgent } from "@/modules/acp-agent/registry";
 import type {
   AcpLaunchSpec,
   AcpSessionConfig,
 } from "@/modules/acp-agent/types";
-import type { InstalledAcpAgent } from "@/modules/acp-agent/registry";
 import {
+  type AgentProfile,
   defaultProfileFor,
+  managedProfileEnvError,
   profileCustomLaunch,
   profileEnvWire,
   profileExtraArgs,
-  managedProfileEnvError,
-  type AgentProfile,
 } from "@/modules/agent-panel/lib/profile";
 import type { AgentId } from "@/modules/settings/store";
 import type { WorkspaceEnv } from "@/modules/workspace";
@@ -32,7 +32,9 @@ export type ResolvedAgentLaunch = {
  * One resolution for every entry point that starts a harness: the session
  * panel, the picker's model probe, and profile verification.
  */
-export function resolveAgentLaunch(input: AgentLaunchInput): ResolvedAgentLaunch {
+export function resolveAgentLaunch(
+  input: AgentLaunchInput,
+): ResolvedAgentLaunch {
   const profile = input.profileId
     ? (input.profiles.find((entry) => entry.id === input.profileId) ?? null)
     : defaultProfileFor(input.profiles, input.agent, input.defaults);
@@ -60,7 +62,8 @@ export function resolveAgentLaunch(input: AgentLaunchInput): ResolvedAgentLaunch
           managed: false,
         }
       : null;
-  const stored = input.installed.find((agent) => agent.id === input.agent) ?? null;
+  const stored =
+    input.installed.find((agent) => agent.id === input.agent) ?? null;
 
   return {
     profile,
@@ -87,6 +90,8 @@ export function agentSessionConfig(input: {
   profiles: readonly AgentProfile[];
   defaults: Record<string, string>;
   profileId: string | null;
+  variant?: string | null;
+  spawnDepth?: number;
 }): AcpSessionConfig {
   const { profile, launch } = resolveAgentLaunch({
     agent: input.agent,
@@ -102,6 +107,8 @@ export function agentSessionConfig(input: {
     launch: launch ?? undefined,
     initialModel: input.initialModel ?? null,
     profileId: profile?.id ?? null,
+    variant: input.variant ?? null,
+    spawnDepth: input.spawnDepth ?? 0,
     profileEnv: profile ? profileEnvWire(profile) : undefined,
     profileArgs: profile ? profileExtraArgs(profile) : undefined,
     profileEnvError: managedProfileEnvError(profile),

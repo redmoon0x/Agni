@@ -10,8 +10,8 @@ use crate::modules::git::process::{
 use crate::modules::git::types::{
     DiscardEntry, GitBranch, GitCommitFileChange, GitCommitResult, GitDeleteMergedBranchesResult,
     GitDiffContentResult, GitDiffResult, GitLogEntry, GitOutput, GitPanelSnapshot, GitPullResult,
-    GitPushResult, GitRepoInfo, GitStatusSnapshot, PullStrategy, TextSource,
-    DEFAULT_TIMEOUT_SECS, NETWORK_TIMEOUT_SECS,
+    GitPushResult, GitRepoInfo, GitStatusSnapshot, PullStrategy, TextSource, DEFAULT_TIMEOUT_SECS,
+    NETWORK_TIMEOUT_SECS,
 };
 use crate::modules::git::utils::{
     authorized_repo_root, canonical_dir, resolve_within_repo, split_upstream, ResolvedGitDirectory,
@@ -1354,9 +1354,7 @@ mod tests {
 
     #[test]
     fn pull_strategy_deserializes_from_camel_case() {
-        let parse = |raw: &str| {
-            serde_json::from_str::<PullStrategy>(raw).expect("valid strategy")
-        };
+        let parse = |raw: &str| serde_json::from_str::<PullStrategy>(raw).expect("valid strategy");
         assert_eq!(parse("\"ffOnly\""), PullStrategy::FfOnly);
         assert_eq!(parse("\"rebase\""), PullStrategy::Rebase);
         assert_eq!(parse("\"merge\""), PullStrategy::Merge);

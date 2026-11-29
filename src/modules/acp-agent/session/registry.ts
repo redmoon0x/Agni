@@ -1,6 +1,9 @@
-import { workspaceScopeKey } from "@/modules/workspace";
+import {
+  type AcpClient,
+  createAcpClient,
+} from "@/modules/acp-agent/session/client";
 import type { AcpSessionConfig } from "@/modules/acp-agent/types";
-import { type AcpClient, createAcpClient } from "@/modules/acp-agent/session/client";
+import { workspaceScopeKey } from "@/modules/workspace";
 
 /** How long a session with no mounted panel stays warm before it is stopped. */
 export const ACP_IDLE_TTL_MS = 10 * 60_000;
@@ -18,6 +21,7 @@ export function acpSessionKey(config: AcpSessionConfig): string {
     config.profileId ?? "",
     normalizePath(config.cwd),
     workspaceScopeKey(config.workspace),
+    config.variant ?? "",
   ].join(":");
 }
 

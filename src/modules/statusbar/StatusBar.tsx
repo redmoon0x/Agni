@@ -1,5 +1,6 @@
 import { Alert02Icon, GitBranchIcon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
+import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import type { WorkspaceEnv } from "@/modules/workspace";
 import { CwdBreadcrumb } from "./CwdBreadcrumb";
@@ -16,6 +17,8 @@ type Props = {
   isDetached?: boolean;
   /** Root of the tracked repo, to detect when the cwd is outside it. */
   repoRoot?: string | null;
+  /** Project-scoped controls (the Run contract) shown beside the branch. */
+  actions?: ReactNode;
 };
 
 function normalizePath(value: string): string {
@@ -36,6 +39,7 @@ export function StatusBar({
   branch = null,
   isDetached = false,
   repoRoot = null,
+  actions,
 }: Props) {
   const branchLabel = isDetached ? "detached" : branch;
   const mismatch =
@@ -47,6 +51,7 @@ export function StatusBar({
         <WorkspaceEnvSelector onSelect={onWorkspaceChange} />
         <CwdBreadcrumb cwd={cwd} filePath={filePath} home={home} onCd={onCd} />
       </div>
+      {actions ? <div className="shrink-0">{actions}</div> : null}
       {branchLabel ? (
         <div className="flex shrink-0 items-center gap-1.5">
           {mismatch ? (
@@ -61,9 +66,7 @@ export function StatusBar({
           <span
             className={cn(
               "inline-flex max-w-40 items-center gap-1 rounded border border-border/60 px-1.5 py-0.5 text-[10px] font-medium tabular-nums",
-              isDetached
-                ? "text-amber-500"
-                : "text-muted-foreground",
+              isDetached ? "text-amber-500" : "text-muted-foreground",
             )}
             title={
               isDetached

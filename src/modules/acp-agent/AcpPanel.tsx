@@ -1,8 +1,8 @@
 ﻿import {
   Add01Icon,
   ArrowDown01Icon,
-  AttachmentIcon,
   Clock01Icon,
+  Copy01Icon,
   FileEditIcon,
   Loading03Icon,
   MaximizeScreenIcon,
@@ -11,9 +11,11 @@
   PowerIcon,
   RefreshIcon,
   Robot01Icon,
+  Search01Icon,
   Tick02Icon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
+import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import {
   type ClipboardEvent,
@@ -40,7 +42,12 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { native } from "@/lib/native";
 import { cn } from "@/lib/utils";
+import {
+  groupConfigValuesByProvider,
+  groupModelsByProvider,
+} from "@/modules/acp-agent/acpState";
 import { ClaudeLogoIcon } from "@/modules/acp-agent/ClaudeLogoIcon";
 import { CommandCodeLogoIcon } from "@/modules/acp-agent/CommandCodeLogoIcon";
 import {
@@ -48,25 +55,34 @@ import {
   defaultElicitationValues,
   elicitationContent,
 } from "@/modules/acp-agent/elicitation";
-import {
-  groupConfigValuesByProvider,
-  groupModelsByProvider,
-} from "@/modules/acp-agent/acpState";
 import { HermesLogoIcon } from "@/modules/acp-agent/HermesLogoIcon";
 import { KiloLogoIcon } from "@/modules/acp-agent/KiloLogoIcon";
-import { acpAgent, isAcpAgentId } from "@/modules/acp-agent/lib/agent";
+import {
+  type AcpAgentFlavor,
+  acpAgent,
+  isAcpAgentId,
+} from "@/modules/acp-agent/lib/agent";
+import { lastCommands, rememberCommands } from "@/modules/acp-agent/lib/commandCatalog";
+import { useWorktreeIntent } from "@/modules/agent-panel/lib/worktreeIntent";
+import {
+  isOneTimeAllow,
+  isRejectKind,
+  permissionScope,
+} from "@/modules/acp-agent/lib/permission";
 import {
   AGNI_RUNTIME_MODES,
+  DEFAULT_RUNTIME_MODE,
   resolveCompatibleRuntimeMode,
   runtimeModeForCurrent,
 } from "@/modules/acp-agent/lib/runtimeModes";
-import { acpTurnFiles } from "@/modules/acp-agent/lib/turnFiles";
-import { OpenCodeLogoIcon } from "@/modules/acp-agent/OpenCodeLogoIcon";
+import { acpTurnFiles, type TurnFile } from "@/modules/acp-agent/lib/turnFiles";
 import { OmpLogoIcon } from "@/modules/acp-agent/OmpLogoIcon";
+import { OpenCodeLogoIcon } from "@/modules/acp-agent/OpenCodeLogoIcon";
 import type { AcpClient } from "@/modules/acp-agent/session/client";
 import {
   AcpSessionProvider,
   useAcpClient,
+  useAcpSessionKey,
   useAcpState,
   useAcpStore,
 } from "@/modules/acp-agent/session/context";
@@ -82,7 +98,9 @@ import type {
   AcpSessionInfo,
   AcpToolCall,
   AcpToolContent,
+  AcpUsage,
 } from "@/modules/acp-agent/types";
+import { AgentPicker } from "@/modules/agent-panel/AgentPicker";
 import {
   forgetAgentTab,
   reportAgentTabStatus,
@@ -90,12 +108,14 @@ import {
   tabStatusFromRun,
 } from "@/modules/agent-panel/lib/agentTabStatus";
 import { clipboardImageFiles } from "@/modules/agent-panel/lib/clipboardImages";
+import { formatElapsedMs } from "@/modules/agent-panel/lib/elapsed";
 import { agentSessionConfig } from "@/modules/agent-panel/lib/launch";
 import {
-  modelCatalogKey,
   type CatalogModel,
+  modelCatalogKey,
 } from "@/modules/agent-panel/lib/modelCatalog";
 import { useAgentPickerIntent } from "@/modules/agent-panel/lib/pickerIntent";
+import { useResumeRequestStore } from "@/modules/agent-panel/lib/resumeIntent";
 import {
   formatCost,
   formatCount,
@@ -116,13 +136,31 @@ import {
 } from "@/modules/agent-ui/Composer";
 import { AgentConversation } from "@/modules/agent-ui/Conversation";
 import { AgentEmptyState } from "@/modules/agent-ui/EmptyState";
+import { AgentFindBar } from "@/modules/agent-ui/FindBar";
 import {
   AgentHeader,
   AgentIconButton,
   type AgentRunStatus,
   type AgentSubtitleTone,
 } from "@/modules/agent-ui/Header";
-import { groupToolRuns } from "@/modules/agent-ui/lib/groupToolRuns";
+import { mainThreadContext, parseBtwCommand } from "@/modules/agent-ui/lib/btw";
+import {
+  clearDraft,
+  readDraft,
+  writeDraft,
+} from "@/modules/agent-ui/lib/draft";
+import { findMatches, stepMatch } from "@/modules/agent-ui/lib/find";
+import {
+  type AttachedBlock,
+  folderBlockText,
+  folderContextBlock,
+  splitAttachedContext,
+} from "@/modules/agent-ui/lib/folderContext";
+import {
+  type GroupedItem,
+  groupToolRuns,
+  normalizeToolStatus,
+} from "@/modules/agent-ui/lib/groupToolRuns";
 import { minimapMarkers } from "@/modules/agent-ui/lib/minimap";
 import {
   baseName,
@@ -135,6 +173,18 @@ import {
 } from "@/modules/agent-ui/lib/promptHistory";
 import { playCompletionSound } from "@/modules/agent-ui/lib/sounds";
 import {
+  detectSlashToken,
+  hasSlashCommand,
+  replaceSlashToken,
+  type SlashToken,
+} from "@/modules/agent-ui/lib/tokens";
+import {
+  groupTurns,
+  turnRunningStep,
+  turnStatus,
+  turnSummary,
+} from "@/modules/agent-ui/lib/turns";
+import {
   AgentAssistantMessage,
   AgentUserMessage,
 } from "@/modules/agent-ui/Messages";
@@ -143,22 +193,25 @@ import { AgentThinking } from "@/modules/agent-ui/Thinking";
 import { AgentTimelineMinimap } from "@/modules/agent-ui/TimelineMinimap";
 import { AgentToolGroup } from "@/modules/agent-ui/ToolGroup";
 import { AgentToolRow, type AgentToolStatus } from "@/modules/agent-ui/ToolRow";
+import { AgentTurnCard } from "@/modules/agent-ui/TurnCard";
+import type { PromptQueueApi } from "@/modules/agent-ui/usePromptQueue";
 import { usePromptQueue } from "@/modules/agent-ui/usePromptQueue";
+import { syncAgentBridgeMode } from "@/modules/bridge/client";
 import {
   type CommandPaletteFileHit,
   useWorkspaceFileSearch,
 } from "@/modules/command-palette/useWorkspaceFileSearch";
 import { usePreviewAnnotateDraftStore } from "@/modules/preview-annotate";
-import { AgentPicker } from "@/modules/agent-panel/AgentPicker";
 import { usePreferencesStore } from "@/modules/settings/preferences";
 import {
-  type AgentPanelMode,
   type AgentId,
+  type AgentPanelMode,
   setAcpAdditionalDirectories,
   setAcpRuntimeMode,
   setAgentModel,
   setAgentModelCatalog,
 } from "@/modules/settings/store";
+import { useGlobalShortcuts } from "@/modules/shortcuts";
 import type { AgentTab } from "@/modules/tabs/lib/useTabs";
 import { type WorkspaceEnv, workspaceScopeKey } from "@/modules/workspace";
 
@@ -168,6 +221,9 @@ type Props = {
   workspace: WorkspaceEnv;
   onOpenFile?: (path: string, line?: number) => void;
   onOpenDiff?: (path: string) => void;
+  /** The project declares a run contract; offer it beside changed files. */
+  runAvailable?: boolean;
+  onRunProject?: () => void;
   initialModel?: string | null;
   initialPrompt?: string | null;
   onFanout?: (models: { model: string; prompt: string }[]) => void;
@@ -195,13 +251,28 @@ type Props = {
   /** Full-workspace surface (focus) or the compact right dock. */
   layoutMode: AgentPanelMode;
   onToggleLayout: () => void;
+  /** Sibling-thread discriminator (`btw`, `spawn:<n>`). */
+  variant?: string | null;
+  /** Spawn depth, for agent-requested threads. */
+  spawnDepth?: number;
+  /** `/btw`: open a side thread with this question and the main thread tail. */
+  onAskAside?: (question: string, context: string) => void;
 };
 
 type AtToken = { query: string; start: number };
 type MentionEntry = { rel: string; path: string };
 
+/**
+ * Pastes larger than this become a workspace file rather than composer text.
+ * 32 KiB is roughly a screen of dense code: past a certain size the textarea
+ * stops being a message and starts being a document.
+ */
+const LARGE_PASTE_CHARS = 32 * 1024;
+
 const MAX_ATTACHMENTS = 4;
 const MAX_ATTACHMENT_BYTES = 6 * 1024 * 1024;
+/** Two folder trees is already ~480 lines of orientation; more crowds the prompt. */
+const MAX_FOLDER_CONTEXTS = 2;
 
 function runAcpAction(client: AcpClient, action: Promise<unknown>) {
   void action.catch((error) => {
@@ -217,7 +288,11 @@ function formatProviderLabel(providerId: string, providerName: string): string {
   return raw.charAt(0).toUpperCase() + raw.slice(1);
 }
 
-function stripProviderPrefix(name: string, providerId: string, groupName: string): string {
+function stripProviderPrefix(
+  name: string,
+  providerId: string,
+  groupName: string,
+): string {
   const candidates = [groupName, providerId].filter(Boolean);
   let result = name.trim();
   for (const candidate of candidates) {
@@ -325,7 +400,7 @@ function contentKey(content: AcpToolContent): string {
 function DiffChangeList({ changes }: { changes: AcpDiffChange[] }) {
   if (changes.length === 0) return null;
   return (
-    <ul className="space-y-0.5 px-2.5 pt-1.5 font-mono text-[10px]">
+    <ul className="space-y-0.5 px-2.5 pt-1.5 font-mono text-[11px]">
       {changes.map((change) => (
         <li
           key={`${change.operation}:${change.oldPath ?? ""}:${change.path}`}
@@ -385,11 +460,13 @@ function ToolContentItem({
       );
     return (
       <div className="border-t border-border/40">
-        <div className="px-2.5 pt-1.5 font-mono text-[10px] text-muted-foreground">
+        <div className="px-2.5 pt-1.5 font-mono text-[11px] text-muted-foreground">
           {onOpenPath ? (
             <button
               type="button"
-              onClick={() => onOpenPath(resolveToolPath(content.path, cwd ?? null))}
+              onClick={() =>
+                onOpenPath(resolveToolPath(content.path, cwd ?? null))
+              }
               title={content.path}
               className="max-w-full truncate text-left hover:text-foreground hover:underline"
             >
@@ -403,21 +480,21 @@ function ToolContentItem({
         </div>
         <DiffChangeList changes={content.changes} />
         {binary ? (
-          <p className="px-2.5 pt-1.5 text-[10px] text-muted-foreground">
+          <p className="px-2.5 pt-1.5 text-[11px] text-muted-foreground">
             Binary change, no text preview.
           </p>
         ) : null}
         {content.oldText !== null ? (
-          <pre className="select-text max-h-32 overflow-auto border-b border-destructive/10 bg-destructive/[0.025] px-2.5 py-2 font-mono text-[10px] leading-relaxed whitespace-pre-wrap text-destructive/80">
+          <pre className="select-text max-h-32 overflow-auto border-b border-destructive/10 bg-destructive/[0.025] px-2.5 py-2 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-destructive/80">
             {content.oldText}
           </pre>
         ) : null}
         {content.patch ? (
-          <pre className="select-text max-h-48 overflow-auto border-t border-border/40 px-2.5 py-2 font-mono text-[10px] leading-relaxed whitespace-pre-wrap text-muted-foreground">
+          <pre className="select-text max-h-48 overflow-auto border-t border-border/40 px-2.5 py-2 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-muted-foreground">
             {content.patch}
           </pre>
         ) : content.oldText === null && !binary ? (
-          <pre className="select-text max-h-48 overflow-auto px-2.5 py-2 font-mono text-[10px] leading-relaxed whitespace-pre-wrap text-muted-foreground">
+          <pre className="select-text max-h-48 overflow-auto px-2.5 py-2 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-muted-foreground">
             {content.newText || "File deleted"}
           </pre>
         ) : null}
@@ -449,14 +526,14 @@ function TerminalOutput({ terminalId }: { terminalId: string }) {
   }, [client, polling, terminalId]);
   if (!terminal) {
     return (
-      <div className="border-t border-border/40 px-2.5 py-2 font-mono text-[10px] text-muted-foreground">
+      <div className="border-t border-border/40 px-2.5 py-2 font-mono text-[11px] text-muted-foreground">
         terminal {terminalId}
       </div>
     );
   }
   return (
     <div className="border-t border-border/40">
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 px-2.5 pt-1.5 font-mono text-[10px] text-muted-foreground">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 px-2.5 pt-1.5 font-mono text-[11px] text-muted-foreground">
         <span className="min-w-0 flex-1 truncate">
           {terminal.title ?? terminal.command ?? terminalId}
         </span>
@@ -473,9 +550,22 @@ function TerminalOutput({ terminalId }: { terminalId: string }) {
           <span>exit {terminal.exitCode}</span>
         ) : null}
         {terminal.signal ? <span>{terminal.signal}</span> : null}
+        {terminal.output ? (
+          <button
+            type="button"
+            onClick={() => {
+              void navigator.clipboard?.writeText(terminal.output ?? "");
+            }}
+            title="Copy output"
+            aria-label="Copy terminal output"
+            className="shrink-0 rounded p-0.5 text-muted-foreground/60 transition-colors hover:bg-foreground/[0.06] hover:text-foreground"
+          >
+            <HugeiconsIcon icon={Copy01Icon} size={10} strokeWidth={1.8} />
+          </button>
+        ) : null}
       </div>
       {terminal.output ? (
-        <pre className="select-text max-h-48 overflow-auto px-2.5 py-2 font-mono text-[10px] leading-relaxed whitespace-pre-wrap text-muted-foreground">
+        <pre className="select-text max-h-48 overflow-auto px-2.5 py-2 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-muted-foreground">
           {terminal.output}
         </pre>
       ) : null}
@@ -494,7 +584,7 @@ function ContentBlockView({
   if (content.type === "text") {
     if (!content.text || !compact) return null;
     return (
-      <pre className="select-text max-h-48 overflow-auto border-t border-border/40 px-2.5 py-2 font-mono text-[10px] leading-relaxed whitespace-pre-wrap text-muted-foreground">
+      <pre className="select-text max-h-48 overflow-auto border-t border-border/40 px-2.5 py-2 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-muted-foreground">
         {content.text}
       </pre>
     );
@@ -523,7 +613,7 @@ function ContentBlockView({
     const text = typeof resource.text === "string" ? resource.text : null;
     const uri = typeof resource.uri === "string" ? resource.uri : "Resource";
     return text ? (
-      <details className="mt-2 rounded-md border border-border/50 px-2.5 py-1.5 text-[10px]">
+      <details className="mt-2 rounded-md border border-border/50 px-2.5 py-1.5 text-[11px]">
         <summary className="cursor-pointer text-muted-foreground">
           {uri}
         </summary>
@@ -532,7 +622,7 @@ function ContentBlockView({
         </pre>
       </details>
     ) : (
-      <span className="mt-2 block text-[10px] text-muted-foreground">
+      <span className="mt-2 block text-[11px] text-muted-foreground">
         {uri}
       </span>
     );
@@ -540,7 +630,7 @@ function ContentBlockView({
   if (content.type === "resource_link" && content.uri) {
     return (
       <span
-        className="mt-2 block truncate text-[10px] text-muted-foreground"
+        className="mt-2 block truncate text-[11px] text-muted-foreground"
         title={content.uri}
       >
         {content.name ?? content.uri}
@@ -601,9 +691,14 @@ function ToolRow({
 function Message({
   message,
   streaming,
+  canEdit,
+  onEdit,
 }: {
   message: AcpMessage;
   streaming?: boolean;
+  /** Only the trailing prompt can be re-sent: ACP cannot truncate a session. */
+  canEdit?: boolean;
+  onEdit?: (text: string, blocks: AttachedBlock[]) => void;
 }) {
   const client = useAcpClient();
   const sessionId = useAcpStore((state) => state.sessionId);
@@ -624,7 +719,34 @@ function Message({
     );
   }
   if (message.role === "user") {
-    return <AgentUserMessage text={message.text}>{extras}</AgentUserMessage>;
+    const split = splitAttachedContext(message.text);
+    return (
+      <AgentUserMessage
+        text={split.text}
+        attached={split.blocks}
+        actions={
+          <>
+            <MessageAction
+              label="Copy"
+              onClick={() => {
+                void navigator.clipboard?.writeText(split.text);
+              }}
+            />
+            {canEdit ? (
+              <MessageAction
+                label="Edit"
+                title="Edit and resend this prompt"
+                onClick={() => onEdit?.(split.text, split.blocks)}
+              />
+            ) : null}
+          </>
+        }
+      >
+        {extras.length > 0 ? (
+          <div className="mt-2 space-y-1">{extras}</div>
+        ) : null}
+      </AgentUserMessage>
+    );
   }
   return (
     <AgentAssistantMessage
@@ -636,7 +758,7 @@ function Message({
             type="button"
             onClick={() => runAcpAction(client, client.forkSession(sessionId))}
             title="Fork this session from here"
-            className="rounded-md border border-border/50 bg-popover/95 px-1.5 py-1 text-[9px] text-muted-foreground shadow-sm backdrop-blur transition-colors hover:text-foreground"
+            className="rounded-md border border-border/50 bg-popover/95 px-2 py-1 text-[10.5px] text-muted-foreground shadow-sm backdrop-blur transition-colors hover:text-foreground"
           >
             Fork
           </button>
@@ -645,6 +767,79 @@ function Message({
     >
       {extras}
     </AgentAssistantMessage>
+  );
+}
+
+function MessageAction({
+  label,
+  title,
+  onClick,
+}: {
+  label: string;
+  title?: string;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      title={title ?? label}
+      className="rounded-md border border-border/50 bg-popover/95 px-2 py-1 text-[10.5px] text-muted-foreground shadow-sm backdrop-blur transition-colors hover:text-foreground"
+    >
+      {label}
+    </button>
+  );
+}
+
+function itemKey(item: GroupedItem<AcpToolCall, AcpMessage>): string {
+  if (item.kind === "message") return item.message.id;
+  if (item.kind === "tool") return item.tool.id;
+  return item.id;
+}
+
+/** One row inside a turn: narration, a single tool, or a narrated tool run. */
+function TimelineRow({
+  item,
+  cwd,
+  onOpenPath,
+}: {
+  item: GroupedItem<AcpToolCall, AcpMessage>;
+  cwd: string | null;
+  onOpenPath?: (path: string) => void;
+}) {
+  // `data-thread-item` lets find-in-thread scroll to the owning row without a
+  // ref registry that would have to be rebuilt on every stream frame.
+  if (item.kind === "message") {
+    return (
+      <div data-thread-item={item.message.id}>
+        <Message message={item.message} />
+      </div>
+    );
+  }
+  if (item.kind === "tool") {
+    return (
+      <div data-thread-item={item.tool.id}>
+        <ToolRow tool={item.tool} cwd={cwd} onOpenPath={onOpenPath} />
+      </div>
+    );
+  }
+  return (
+    <div data-thread-item={item.id}>
+      <AgentToolGroup
+        label={item.label}
+        status={item.status}
+        count={item.tools.length}
+      >
+        {item.tools.map((tool) => (
+          <ToolRow
+            key={tool.id}
+            tool={tool}
+            cwd={cwd}
+            onOpenPath={onOpenPath}
+          />
+        ))}
+      </AgentToolGroup>
+    </div>
   );
 }
 
@@ -662,12 +857,12 @@ function PlanList() {
         className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left"
         aria-expanded={open}
       >
-        <span className="text-[10px] font-medium tracking-wide uppercase">
+        <span className="text-[11.5px] font-semibold">
           Plan
         </span>
         {planId ? (
           <span
-            className="min-w-0 flex-1 truncate font-mono text-[9px] text-muted-foreground/70"
+            className="min-w-0 flex-1 truncate font-mono text-[11px] text-muted-foreground/70"
             title={planId}
           >
             {planId}
@@ -675,7 +870,7 @@ function PlanList() {
         ) : (
           <span className="flex-1" />
         )}
-        <span className="text-[10px] text-muted-foreground">
+        <span className="text-[11px] text-muted-foreground">
           {done}/{plan.length}
         </span>
         <span className="flex-1" />
@@ -709,7 +904,7 @@ function PlanList() {
               />
               <span
                 className={cn(
-                  "text-[11px] leading-relaxed",
+                  "text-[12px] leading-relaxed",
                   entry.status === "completed" &&
                     "text-muted-foreground line-through",
                 )}
@@ -733,7 +928,7 @@ function PermissionSubjectDetail({
     const tool = subject.toolCall;
     if (!tool.title && !tool.name) return null;
     return (
-      <div className="mt-1 text-[10px] text-muted-foreground">
+      <div className="mt-1 text-[11px] text-muted-foreground">
         <span className="font-medium text-foreground/80">
           {tool.title || tool.name}
         </span>
@@ -748,54 +943,146 @@ function PermissionSubjectDetail({
   if (subject.type === "command") {
     return (
       <div className="mt-1.5 rounded-md border border-border/60 bg-background/60 px-2 py-1.5">
-        <div className="truncate font-mono text-[10px]">{subject.command}</div>
-        <div className="mt-0.5 truncate font-mono text-[10px] text-muted-foreground">
+        <div className="truncate font-mono text-[11px]">{subject.command}</div>
+        <div className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">
           {subject.cwd}
         </div>
       </div>
     );
   }
   return (
-    <div className="mt-1.5 rounded-md border border-border/60 bg-background/60 px-2 py-1.5 font-mono text-[10px] text-muted-foreground break-all">
+    <div className="mt-1.5 rounded-md border border-border/60 bg-background/60 px-2 py-1.5 font-mono text-[11px] text-muted-foreground break-all">
       {JSON.stringify(subject.value)}
     </div>
   );
 }
 
-function PermissionPrompt() {
+/**
+ * Pending approvals as one slim bar above the composer: one line per request,
+ * `Approve all` when several are waiting, and only the first one expanded.
+ *
+ * A bar rather than a modal because a turn can ask several times while the user
+ * is reading, and a stack of cards pushes the conversation around. The queued
+ * requests are real JSON-RPC ids, so the count is shown to make it obvious
+ * nothing was dropped.
+ */
+function ApprovalBar() {
   const client = useAcpClient();
   const permission = useAcpStore((state) => state.permission);
+  const queued = useAcpStore((state) => state.pendingPermissions);
+
   if (!permission) return null;
+  const requests = [permission, ...queued];
+
+  // "Approve all" is only offered when every request presents the *same
+  // one-time* approve option. Two reasons:
+  // - same id, so the shortcut cannot accept something a per-request choice would
+  //   have phrased differently;
+  // - one-time only, so pressing one button never creates a standing grant the
+  //   user did not ask for. A lasting grant outlives the turn and, on a
+  //   worker-style agent, would outlive the task.
+  const approveOptions = requests.map((request) =>
+    request.options.find((option) => isOneTimeAllow(option.kind)),
+  );
+  const canApproveAll =
+    requests.length > 1 &&
+    approveOptions.every(
+      (option) =>
+        option !== undefined && option.optionId === approveOptions[0]?.optionId,
+    );
+
+  const label = (request: (typeof requests)[number]) =>
+    request.title ??
+    (request.subject?.type === "command"
+      ? request.subject.command
+      : request.subject?.type === "tool_call"
+        ? (request.subject.toolCall.title ?? request.subject.toolCall.name)
+        : null) ??
+    "Run a tool";
+
   return (
-    <AgentCard
-      eyebrow="Permission"
-      title={permission.title ?? "The agent wants to run a tool"}
-      description={permission.description}
-      tone="primary"
-    >
-      {permission.subject ? (
-        <div className="mb-2">
-          <PermissionSubjectDetail subject={permission.subject} />
+    <div className="mx-4 mb-2 rounded-xl border border-primary/25 bg-primary/[0.04]">
+      <div className="flex items-center gap-2 px-3 py-2">
+        <span className="text-[11.5px] font-semibold text-primary">
+          {requests.length === 1
+            ? "Approval needed"
+            : `${requests.length} approvals needed`}
+        </span>
+        <span className="flex-1" />
+        {canApproveAll ? (
+          <button
+            type="button"
+            onClick={() => {
+              const optionId = approveOptions[0]?.optionId;
+              if (!optionId) return;
+              // Answer the visible one; each reply promotes the next.
+              client.respondPermission(optionId);
+            }}
+            className="rounded-md border border-primary/40 bg-primary/10 px-2.5 py-1 text-[11.5px] font-medium text-foreground transition-colors hover:bg-primary/20"
+          >
+            Approve all
+          </button>
+        ) : null}
+        <button
+          type="button"
+          onClick={() => client.respondPermission("cancelled")}
+          className="rounded-md border border-border px-2.5 py-1 text-[11.5px] text-muted-foreground transition-colors hover:bg-foreground/[0.06]"
+        >
+          Deny
+        </button>
+      </div>
+      {queued.length > 0 ? (
+        <div className="border-t border-primary/15 px-3 py-1.5 text-[11px] text-muted-foreground">
+          {queued.length} more waiting
         </div>
       ) : null}
-      <div className="flex flex-wrap gap-1.5">
-        {permission.options.map((option) => (
-          <button
-            key={option.optionId}
-            type="button"
-            onClick={() => client.respondPermission(option.optionId)}
-            className={cn(
-              "rounded-md border px-2.5 py-1 text-[11px] transition-colors",
-              option.kind.startsWith("reject")
-                ? "border-border text-muted-foreground hover:bg-foreground/[0.05]"
-                : "border-primary/40 bg-primary/10 text-foreground hover:bg-primary/20",
-            )}
-          >
-            {option.name}
-          </button>
-        ))}
+      <div className="space-y-1 px-3 pb-2.5">
+        <div className="truncate text-[12.5px] font-medium">
+          {label(permission)}
+        </div>
+        {permission.description ? (
+          <p className="text-[11.5px] leading-snug text-muted-foreground">
+            {permission.description}
+          </p>
+        ) : null}
+        {permission.subject ? (
+          <PermissionSubjectDetail subject={permission.subject} />
+        ) : null}
+        <div className="flex flex-wrap gap-1.5 pt-1">
+          {permission.options.map((option) => {
+            const scope = permissionScope(option.kind);
+            const reject = isRejectKind(option.kind);
+            return (
+              <button
+                key={option.optionId}
+                type="button"
+                onClick={() => client.respondPermission(option.optionId)}
+                title={
+                  scope === "lasting"
+                    ? "Grants until the session ends, not just this action"
+                    : undefined
+                }
+                className={cn(
+                  "rounded-md border px-2.5 py-1 text-[11.5px] transition-colors",
+                  reject
+                    ? "border-border text-muted-foreground hover:bg-foreground/[0.05]"
+                    : scope === "lasting"
+                      ? "border-amber-500/40 bg-amber-500/10 text-foreground hover:bg-amber-500/20"
+                      : "border-primary/40 bg-primary/10 text-foreground hover:bg-primary/20",
+                )}
+              >
+                {option.name}
+                {scope === "lasting" ? (
+                  <span className="ml-1 text-[11px] uppercase tracking-wide text-amber-500/90">
+                    lasting
+                  </span>
+                ) : null}
+              </button>
+            );
+          })}
+        </div>
       </div>
-    </AgentCard>
+    </div>
   );
 }
 
@@ -828,7 +1115,7 @@ function ElicitationForm({
       <div className="space-y-2.5">
         {elicitation.fields.length > 1 ? (
           <div className="flex flex-wrap items-center gap-1">
-            <span className="text-[9px] tracking-wide text-muted-foreground/60 uppercase">
+            <span className="text-[10.5px] tracking-wide text-muted-foreground/60 uppercase">
               {elicitation.fields.length} questions
             </span>
             {elicitation.fields.map((field, index) => (
@@ -950,7 +1237,14 @@ function ElicitationForm({
                   ) : (
                     <input
                       id={id}
-                      type={field.type === "string" ? "text" : "number"}
+                      type={
+                        field.secret
+                          ? "password"
+                          : field.type === "string"
+                            ? "text"
+                            : "number"
+                      }
+                      autoComplete={field.secret ? "off" : undefined}
                       step={field.type === "integer" ? "1" : "any"}
                       value={typeof value === "string" ? value : ""}
                       onChange={(event) =>
@@ -965,7 +1259,7 @@ function ElicitationForm({
                 </>
               )}
               {field.description ? (
-                <p className="text-[10px] leading-relaxed text-muted-foreground">
+                <p className="text-[11px] leading-relaxed text-muted-foreground">
                   {field.description}
                 </p>
               ) : null}
@@ -974,7 +1268,7 @@ function ElicitationForm({
         })}
       </div>
       {invalid ? (
-        <p className="mt-2 text-[10px] text-destructive">
+        <p className="mt-2 text-[11px] text-destructive">
           Complete the required fields with valid values.
         </p>
       ) : null}
@@ -1000,17 +1294,38 @@ function ElicitationForm({
 
 function ElicitationPrompt() {
   const elicitation = useAcpStore((state) => state.elicitation);
+  const queued = useAcpStore((state) => state.pendingElicitations);
   if (!elicitation) return null;
+  const badge =
+    queued.length > 0 ? (
+      <p className="mb-1 text-[11px] text-muted-foreground">
+        {queued.length} more question{queued.length === 1 ? "" : "s"} after this
+      </p>
+    ) : null;
   if (elicitation.mode === "url") {
     return (
-      <UrlElicitation key={String(elicitation.id)} elicitation={elicitation} />
+      <>
+        {badge}
+        <UrlElicitation
+          key={String(elicitation.id)}
+          elicitation={elicitation}
+        />
+      </>
     );
   }
   if (elicitation.mode === "other") {
-    return <OpaqueElicitation elicitation={elicitation} />;
+    return (
+      <>
+        {badge}
+        <OpaqueElicitation elicitation={elicitation} />
+      </>
+    );
   }
   return (
-    <ElicitationForm key={String(elicitation.id)} elicitation={elicitation} />
+    <>
+      {badge}
+      <ElicitationForm key={String(elicitation.id)} elicitation={elicitation} />
+    </>
   );
 }
 
@@ -1028,7 +1343,7 @@ function OpaqueElicitation({
       title="Unsupported request"
       description={elicitation.message}
     >
-      <p className="font-mono text-[10px] text-muted-foreground">
+      <p className="font-mono text-[11px] text-muted-foreground">
         mode: {elicitation.rawMode || "(unspecified)"}
       </p>
       <button
@@ -1068,11 +1383,11 @@ function UrlElicitation({
       tone="primary"
     >
       <div className="rounded-md border border-border/60 bg-background/60 px-2 py-1.5">
-        <div className="text-[10px] text-muted-foreground">
+        <div className="text-[11px] text-muted-foreground">
           Opens in your browser:{" "}
           <span className="font-medium text-foreground">{host}</span>
         </div>
-        <div className="mt-0.5 break-all font-mono text-[10px] text-muted-foreground">
+        <div className="mt-0.5 break-all font-mono text-[11px] text-muted-foreground">
           {elicitation.url}
         </div>
       </div>
@@ -1116,7 +1431,7 @@ function ConfigSelect({ option }: { option: AcpConfigOption }) {
         <button
           type="button"
           title={option.name}
-          className="max-w-32 truncate rounded-md px-1.5 py-1 text-[10px] font-medium text-muted-foreground hover:bg-foreground/[0.05] hover:text-foreground"
+          className="max-w-32 truncate rounded-md px-1.5 py-1 text-[11px] font-medium text-muted-foreground hover:bg-foreground/[0.05] hover:text-foreground"
         >
           {current}
         </button>
@@ -1147,7 +1462,7 @@ function ConfigSelect({ option }: { option: AcpConfigOption }) {
                       {stripProviderPrefix(value.name, group.id, group.name)}
                     </span>
                     {value.description ? (
-                      <span className="ml-2 max-w-24 truncate text-[10px] text-muted-foreground">
+                      <span className="ml-2 max-w-24 truncate text-[11px] text-muted-foreground">
                         {value.description}
                       </span>
                     ) : null}
@@ -1170,7 +1485,7 @@ function ConfigSelect({ option }: { option: AcpConfigOption }) {
               >
                 <span className="min-w-0 flex-1 truncate">{value.name}</span>
                 {value.description ? (
-                  <span className="ml-2 max-w-24 truncate text-[10px] text-muted-foreground">
+                  <span className="ml-2 max-w-24 truncate text-[11px] text-muted-foreground">
                     {value.description}
                   </span>
                 ) : null}
@@ -1195,7 +1510,7 @@ function ConfigToggle({ option }: { option: AcpConfigOption }) {
         runAcpAction(client, client.setConfigOption(option.id, !on))
       }
       className={cn(
-        "rounded-md px-1.5 py-1 text-[10px] font-medium hover:bg-foreground/[0.05]",
+        "rounded-md px-1.5 py-1 text-[11px] font-medium hover:bg-foreground/[0.05]",
         on ? "text-foreground" : "text-muted-foreground",
       )}
     >
@@ -1215,7 +1530,12 @@ function ModeSelect({
   const current = useAcpStore((state) => state.currentMode);
   const preferred =
     usePreferencesStore((state) => state.acpRuntimeMode[agent]) ?? "supervised";
-  const activePolicy = runtimeModeForCurrent(current, modeState) ?? preferred;
+  const planClientEnforced =
+    preferred === "plan" &&
+    resolveCompatibleRuntimeMode("plan", modeState).clientEnforced === true;
+  const activePolicy = planClientEnforced
+    ? "plan"
+    : (runtimeModeForCurrent(current, modeState) ?? preferred);
   const active =
     AGNI_RUNTIME_MODES.find((mode) => mode.id === activePolicy) ??
     AGNI_RUNTIME_MODES[0];
@@ -1226,7 +1546,7 @@ function ModeSelect({
         <button
           type="button"
           title="Permission mode"
-          className="max-w-32 truncate rounded-md px-1.5 py-1 text-[10px] font-medium text-muted-foreground hover:bg-foreground/[0.05] hover:text-foreground"
+          className="max-w-32 truncate rounded-md px-1.5 py-1 text-[11px] font-medium text-muted-foreground hover:bg-foreground/[0.05] hover:text-foreground"
         >
           {active.label}
         </button>
@@ -1235,15 +1555,17 @@ function ModeSelect({
         <DropdownMenuLabel>Permission mode</DropdownMenuLabel>
         {AGNI_RUNTIME_MODES.map((mode) => {
           const resolved = resolveCompatibleRuntimeMode(mode.id, modeState);
-          const disabled = resolved.mode === null;
+          const disabled = resolved.mode === null && !resolved.clientEnforced;
           return (
             <DropdownMenuItem
               key={mode.id}
               disabled={disabled}
               onSelect={() => {
-                if (!resolved.mode) return;
+                if (!resolved.mode && !resolved.clientEnforced) return;
                 void setAcpRuntimeMode(agent, mode.id);
-                runAcpAction(client, client.setMode(resolved.mode));
+                if (resolved.mode) {
+                  runAcpAction(client, client.setMode(resolved.mode));
+                }
               }}
             >
               <div className="flex min-w-0 flex-1 flex-col">
@@ -1251,9 +1573,11 @@ function ModeSelect({
                 <span className="truncate text-[9.5px] text-muted-foreground">
                   {disabled
                     ? "Not supported by this agent"
-                    : resolved.changed && resolved.mode !== mode.id
-                      ? `${mode.description} (mapped to ${resolved.mode})`
-                      : mode.description}
+                    : resolved.clientEnforced
+                      ? `${mode.description} (enforced by Agni)`
+                      : resolved.changed && resolved.mode !== mode.id
+                        ? `${mode.description} (mapped to ${resolved.mode})`
+                        : mode.description}
                 </span>
               </div>
               {mode.id === activePolicy ? (
@@ -1266,7 +1590,6 @@ function ModeSelect({
     </DropdownMenu>
   );
 }
-
 
 function formatSessionTime(value: string | null): string {
   if (!value) return "";
@@ -1297,7 +1620,7 @@ function SessionActions({ sessionId }: { sessionId: string }) {
           type="button"
           title="Resume without replaying history"
           onClick={() => runAcpAction(client, client.resumeSession(sessionId))}
-          className="rounded px-1.5 py-1 text-[10px] text-muted-foreground hover:bg-foreground/[0.08] hover:text-foreground"
+          className="rounded px-1.5 py-1 text-[11px] text-muted-foreground hover:bg-foreground/[0.08] hover:text-foreground"
         >
           Resume
         </button>
@@ -1307,7 +1630,7 @@ function SessionActions({ sessionId }: { sessionId: string }) {
           type="button"
           title="Fork this session into a new one"
           onClick={() => runAcpAction(client, client.forkSession(sessionId))}
-          className="rounded px-1.5 py-1 text-[10px] text-muted-foreground hover:bg-foreground/[0.08] hover:text-foreground"
+          className="rounded px-1.5 py-1 text-[11px] text-muted-foreground hover:bg-foreground/[0.08] hover:text-foreground"
         >
           Fork
         </button>
@@ -1317,7 +1640,7 @@ function SessionActions({ sessionId }: { sessionId: string }) {
           type="button"
           title="Delete session"
           onClick={() => runAcpAction(client, client.deleteSession(sessionId))}
-          className="rounded px-1.5 py-1 text-[10px] text-destructive/80 hover:bg-destructive/10"
+          className="rounded px-1.5 py-1 text-[11px] text-destructive/80 hover:bg-destructive/10"
         >
           Delete
         </button>
@@ -1455,7 +1778,7 @@ function SessionSwitcherDialog({
                       />
                     ) : null}
                   </span>
-                  <span className="flex min-w-0 items-center gap-2 text-[10px] text-muted-foreground">
+                  <span className="flex min-w-0 items-center gap-2 text-[11px] text-muted-foreground">
                     {session.cwd ? (
                       <span className="min-w-0 truncate">{session.cwd}</span>
                     ) : null}
@@ -1594,7 +1917,7 @@ function ExtraFoldersDialog({
         )}
         {error ? <p className="text-[11px] text-destructive">{error}</p> : null}
         <div className="flex items-center justify-between gap-2">
-          <p className="text-[10px] text-muted-foreground">
+          <p className="text-[11px] text-muted-foreground">
             Files and terminal commands outside the session roots are rejected.
           </p>
           <Button
@@ -1614,6 +1937,35 @@ function ExtraFoldersDialog({
   );
 }
 
+/**
+ * Context remaining for this thread, in the composer where the next prompt is
+ * typed. Only renders once the agent has reported a context window, so a harness
+ * that sends no usage gets no misleading chip.
+ */
+function ContextChip({ usage }: { usage: AcpUsage | null }) {
+  if (!usage || usage.size <= 0 || usage.used <= 0) return null;
+  const percent = Math.min(100, Math.round((usage.used / usage.size) * 100));
+  const tight = percent >= 80;
+  return (
+    <span
+      title={`${formatTokens(usage.used, usage.size)} tokens used${tight ? ". Compact this thread soon." : ""}`}
+      className={cn(
+        "flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 font-mono text-[11px] tabular-nums",
+        tight ? "text-amber-500" : "text-muted-foreground",
+      )}
+    >
+      <span
+        className={cn(
+          "size-1.5 rounded-full",
+          tight ? "bg-amber-500" : "bg-muted-foreground/50",
+        )}
+      />
+      {percent}%
+      {tight ? <span className="font-sans font-medium">compact</span> : null}
+    </span>
+  );
+}
+
 function AcpComposer({
   agent,
   root,
@@ -1629,6 +1981,11 @@ function AcpComposer({
   onActivateTab,
   onSpawnAgent,
   openRequest,
+  queue,
+  editIntent,
+  onEditConsumed,
+  onAskAside,
+  tabId,
 }: {
   agent: string;
   root: string | null;
@@ -1654,6 +2011,15 @@ function AcpComposer({
     prompt: string,
   ) => void;
   openRequest?: number;
+  /** Owned by the panel so the running turn can show what is queued. */
+  queue: PromptQueueApi;
+  /** A prompt staged by "Edit" on a user message. */
+  editIntent?: { id: number; text: string; blocks: AttachedBlock[] } | null;
+  onEditConsumed?: () => void;
+  /** `/btw`: hand the question to a side thread. */
+  onAskAside?: (question: string) => void;
+  /** Present when hosted by a tab; used by `/worktree`. */
+  tabId?: number;
 }) {
   const client = useAcpClient();
   const connection = useAcpStore((state) => state.connection);
@@ -1663,21 +2029,47 @@ function AcpComposer({
   const modeState = useAcpStore((state) => state.modeState);
   const modelState = useAcpStore((state) => state.modelState);
   const commands = useAcpStore((state) => state.commands);
-  const [input, setInput] = useState(initialPrompt ?? "");
+  const cachedCommands = lastCommands(agent);
+  const usingCachedCommands = commands.length === 0 && cachedCommands.length > 0;
+  useEffect(() => {
+    rememberCommands(agent, commands);
+  }, [agent, commands]);
+  const usage = useAcpStore((state) => state.usage);
+  const draftKey = `${agent}:${profileId ?? ""}:${root ?? ""}`;
+  // A draft survives a thread switch and a reload. `initialPrompt` wins on first
+  // mount so "Spin up" still prefills; otherwise restore what was unsent.
+  const [input, setInput] = useState(
+    () => initialPrompt ?? readDraft(draftKey),
+  );
   const [fanoutOpen, setFanoutOpen] = useState(false);
   const [fanoutSelection, setFanoutSelection] = useState<string[]>([]);
   const [sending, setSending] = useState(false);
   const [atToken, setAtToken] = useState<AtToken | null>(null);
+  const [slashToken, setSlashToken] = useState<SlashToken | null>(null);
   const [atHighlight, setAtHighlight] = useState(0);
   const [highlightIndex, setHighlightIndex] = useState(0);
   const [mentions, setMentions] = useState<MentionEntry[]>([]);
   const [attachments, setAttachments] = useState<AcpAttachment[]>([]);
+  const [folderContexts, setFolderContexts] = useState<
+    { path: string; label: string; block: string }[]
+  >([]);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
-  const queue = usePromptQueue(`${agent}:${root ?? ""}`);
   const queueRef = useRef(queue);
   queueRef.current = queue;
   const draining = useRef(false);
+
+  // Persist the draft as it changes, debounced so typing does not hit storage on
+  // every keystroke. Flushed on unmount so a thread switch never loses the tail.
+  const draftRef = useRef(input);
+  draftRef.current = input;
+  useEffect(() => {
+    const timer = window.setTimeout(() => writeDraft(draftKey, input), 300);
+    return () => window.clearTimeout(timer);
+  }, [draftKey, input]);
+  useEffect(() => {
+    return () => writeDraft(draftKey, draftRef.current);
+  }, [draftKey]);
 
   // Drain one queued prompt whenever the session is idle. "Run now" promotes
   // an item to the front and cancels the current turn, so this effect picks it
@@ -1699,7 +2091,7 @@ function AcpComposer({
       });
   }, [client, connection, isStreaming, sending, queue.items.length]);
 
-  // Pick up an annotation draft (preview â†’ agent) staged for this agent.
+  // Pick up an annotation draft (preview -> agent) staged for this agent.
   useEffect(() => {
     const draft = usePreviewAnnotateDraftStore.getState().consumeFor(agent);
     if (draft) {
@@ -1708,23 +2100,81 @@ function AcpComposer({
     }
   }, [agent]);
 
+  // "Edit" on the trailing user message puts it back here, context included.
+  useEffect(() => {
+    if (!editIntent) return;
+    setInput(editIntent.text);
+    setAtToken(null);
+    setSlashToken(null);
+    setMentions([]);
+    setFolderContexts(
+      editIntent.blocks.map((block) => ({
+        path: block.path,
+        label: baseName(block.path),
+        block: folderBlockText(block),
+      })),
+    );
+    requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(el.value.length, el.value.length);
+    });
+    onEditConsumed?.();
+  }, [editIntent, onEditConsumed]);
+
   const canMention = capabilities.promptEmbeddedContext;
   const canAttach = capabilities.promptImage || capabilities.promptAudio;
+  const agentFlavor: AcpAgentFlavor | null = isAcpAgentId(agent)
+    ? acpAgent(agent).flavor
+    : null;
+  const rejectsAttachmentsOnCommands =
+    agentFlavor?.rejectsAttachmentsOnCommands === true;
   const attachmentAccept = [
     capabilities.promptImage ? "image/*" : null,
     capabilities.promptAudio ? "audio/*" : null,
   ]
     .filter(Boolean)
     .join(",");
-  const slashQuery = /^\/(\S*)$/.exec(input)?.[1];
+  const visibleCommands = usingCachedCommands ? cachedCommands : commands;
   const commandSuggestions =
-    slashQuery === undefined
+    slashToken === null
       ? []
-      : commands
-          .filter((command) =>
-            command.name.toLowerCase().startsWith(slashQuery.toLowerCase()),
-          )
-          .slice(0, 8);
+      : [
+          ...(onAskAside
+            ? [
+                {
+                  name: "btw",
+                  description: "Ask on the side without steering this thread",
+                  source: "agni" as const,
+                  inputHint: undefined,
+                },
+              ].filter((command) =>
+                command.name
+                  .toLowerCase()
+                  .startsWith(slashToken.query.toLowerCase()),
+              )
+            : []),
+          ...(tabId !== undefined
+            ? [
+                {
+                  name: "worktree",
+                  description: "Open this thread's checkout dialog",
+                  source: "agni" as const,
+                  inputHint: undefined,
+                },
+              ].filter((command) =>
+                command.name
+                  .toLowerCase()
+                  .startsWith(slashToken.query.toLowerCase()),
+              )
+            : []),
+          ...visibleCommands.filter((command) =>
+            command.name
+              .toLowerCase()
+              .startsWith(slashToken.query.toLowerCase()),
+          ),
+        ].slice(0, 8);
 
   const { results: fileHits } = useWorkspaceFileSearch({
     root,
@@ -1755,8 +2205,19 @@ function AcpComposer({
   );
 
   const applyCommand = (name: string) => {
-    setInput(`/${name} `);
+    if (!slashToken) {
+      setInput(`/${name} `);
+      setHighlightIndex(0);
+      return;
+    }
+    const next = replaceSlashToken(input, slashToken, name);
+    setInput(next.value);
+    setSlashToken(null);
     setHighlightIndex(0);
+    requestAnimationFrame(() => {
+      textareaRef.current?.setSelectionRange(next.caret, next.caret);
+      textareaRef.current?.focus();
+    });
   };
 
   const applyMention = (hit: CommandPaletteFileHit | undefined) => {
@@ -1770,6 +2231,7 @@ function AcpComposer({
       { rel: hit.rel, path: hit.path },
     ]);
     setAtToken(null);
+    setSlashToken(null);
     requestAnimationFrame(() => {
       const pos = before.length + mention.length;
       textareaRef.current?.setSelectionRange(pos, pos);
@@ -1779,36 +2241,86 @@ function AcpComposer({
 
   const submit = async () => {
     const text = input.trim();
+    if (text === "/worktree") {
+      if (tabId !== undefined) useWorktreeIntent.getState().request(tabId);
+      setInput("");
+      clearDraft(draftKey);
+      setAtToken(null);
+      setSlashToken(null);
+      setMentions([]);
+      return;
+    }
+    const aside = parseBtwCommand(text);
+    if (aside && onAskAside) {
+      const question = aside.question;
+      if (!question) {
+        client.setLocal({ rpcError: "Add a question after /btw." });
+        return;
+      }
+      if (attachments.length > 0 || folderContexts.length > 0) {
+        client.setLocal({
+          rpcError: "A side thread cannot carry attachments or folder context.",
+        });
+        return;
+      }
+      onAskAside(question);
+      setInput("");
+      clearDraft(draftKey);
+      setAtToken(null);
+      setSlashToken(null);
+      setMentions([]);
+      return;
+    }
+    const contextBlocks = folderContexts.map((entry) => entry.block);
+    const outgoing =
+      [text, ...contextBlocks].filter(Boolean).join("\n\n") ||
+      "Analyze the attached context.";
     const usedMentions = canMention
       ? mentions.filter((entry) => input.includes(`@${entry.rel}`))
       : [];
     if (
-      (!text && attachments.length === 0 && usedMentions.length === 0) ||
+      (!text &&
+        attachments.length === 0 &&
+        usedMentions.length === 0 &&
+        folderContexts.length === 0) ||
       connection !== "ready" ||
       sending
     ) {
       return;
     }
+    if (
+      rejectsAttachmentsOnCommands &&
+      attachments.length > 0 &&
+      hasSlashCommand(text)
+    ) {
+      client.setLocal({
+        rpcError:
+          "This agent drops attachments on slash commands. Send it without attachments.",
+      });
+      return;
+    }
     if (isStreaming) {
-      queue.add(
-        text || "Analyze the attached context.",
-        "queue",
-        canAttach ? attachments : [],
-      );
+      queue.add(outgoing, "queue", canAttach ? attachments : []);
       setInput("");
+      clearDraft(draftKey);
       setAtToken(null);
+      setSlashToken(null);
       setAttachments([]);
+      setFolderContexts([]);
       setMentions([]);
       return;
     }
     setInput("");
+    clearDraft(draftKey);
     setAtToken(null);
+    setSlashToken(null);
     setAttachments([]);
+    setFolderContexts([]);
     setMentions([]);
     setSending(true);
     try {
       await client.prompt({
-        text: text || "Analyze the attached context.",
+        text: outgoing,
         mentions: usedMentions,
         attachments: canAttach ? attachments : [],
       });
@@ -1879,6 +2391,81 @@ function AcpComposer({
     void addAttachments(images);
   };
 
+  /**
+   * A folder attachment is a shallow sorted tree in the prompt, not a blob: it
+   * gives the agent orientation without asking it to read every file.
+   */
+  const attachFolder = async () => {
+    if (folderContexts.length >= MAX_FOLDER_CONTEXTS) {
+      client.setLocal({
+        rpcError: `Up to ${MAX_FOLDER_CONTEXTS} folders of context per message.`,
+      });
+      return;
+    }
+    try {
+      const picked = await native.pickFolder(
+        "Attach a folder as context",
+        root ?? undefined,
+      );
+      if (!picked) return;
+      const entries = await native.fsFolderContext(picked, workspace);
+      if (entries.length === 0) {
+        client.setLocal({ rpcError: "That folder is empty." });
+        return;
+      }
+      const block = folderContextBlock(picked, entries);
+      setFolderContexts((current) => {
+        if (current.some((entry) => entry.path === picked)) return current;
+        return [...current, { path: picked, label: baseName(picked), block }];
+      });
+    } catch (error) {
+      client.setLocal({ rpcError: String(error) });
+    }
+  };
+
+  /**
+   * A paste over the guard threshold becomes a workspace file instead of 60k
+   * characters in the textarea, which would crowd out the rest of the prompt and
+   * be re-sent in full on every turn. Below the threshold nothing changes.
+   */
+  const [pasteNotice, setPasteNotice] = useState<string | null>(null);
+  const handlePaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
+    if (canAttach && event.clipboardData.files.length > 0) {
+      handleImagePaste(event);
+      return;
+    }
+    const text = event.clipboardData.getData("text/plain");
+    if (text.length <= LARGE_PASTE_CHARS || !root) return;
+    event.preventDefault();
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+    const relative = `.agni/pastes/pasted-${stamp}.txt`;
+    const absolute = `${root.replace(/[\\/]+$/, "")}/${relative}`;
+    void (async () => {
+      try {
+        await invoke("fs_create_dir", {
+          path: `${root}/.agni/pastes`,
+          workspace,
+        }).catch(() => {});
+        await invoke("fs_write_file", {
+          path: absolute,
+          content: text,
+          workspace,
+          source: "paste",
+        });
+        setMentions((current) => [
+          ...current,
+          { rel: relative, path: absolute },
+        ]);
+        setPasteNotice(
+          `Pasted ${Math.round(text.length / 1024)} KB as ${relative}`,
+        );
+        window.setTimeout(() => setPasteNotice(null), 6000);
+      } catch (error) {
+        client.setLocal({ rpcError: String(error) });
+      }
+    })();
+  };
+
   const safeAtHighlight =
     fileHits.length > 0 ? Math.min(atHighlight, fileHits.length - 1) : 0;
 
@@ -1891,15 +2478,20 @@ function AcpComposer({
     ) {
       event.preventDefault();
       const text = input.trim();
-      if (text || attachments.length > 0) {
+      if (text || attachments.length > 0 || folderContexts.length > 0) {
         queue.add(
-          text || "Analyze the attached context.",
+          [text, ...folderContexts.map((entry) => entry.block)]
+            .filter(Boolean)
+            .join("\n\n") || "Analyze the attached context.",
           "steer",
           canAttach ? attachments : [],
         );
         setInput("");
+        clearDraft(draftKey);
         setAtToken(null);
+        setSlashToken(null);
         setAttachments([]);
+        setFolderContexts([]);
         setMentions([]);
         client.cancel();
       }
@@ -1919,6 +2511,7 @@ function AcpComposer({
         event.preventDefault();
         setInput(recalled);
         setAtToken(null);
+        setSlashToken(null);
         return;
       }
     }
@@ -1947,6 +2540,7 @@ function AcpComposer({
       if (event.key === "Escape") {
         event.preventDefault();
         setAtToken(null);
+        setSlashToken(null);
         return;
       }
     }
@@ -1973,6 +2567,11 @@ function AcpComposer({
         applyCommand(commandSuggestions[highlightIndex].name);
         return;
       }
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setSlashToken(null);
+        return;
+      }
     }
     if (
       event.key === "Enter" &&
@@ -1987,12 +2586,6 @@ function AcpComposer({
   const placeholder = `Ask ${staticAgentLabel(agent)} to work on something${
     canMention ? "... (@ to reference a file)" : "..."
   }`;
-  const attachmentLabel =
-    capabilities.promptImage && capabilities.promptAudio
-      ? "Attach an image or audio clip"
-      : capabilities.promptImage
-        ? "Choose or paste an image"
-        : "Attach an audio clip";
   const suggestions =
     atToken && fileHits.length > 0 ? (
       <AgentSuggestions className="max-h-56 overflow-y-auto">
@@ -2009,7 +2602,7 @@ function AcpComposer({
               className="shrink-0 text-muted-foreground"
             />
             <span className="min-w-0 flex-1 truncate">{hit.name}</span>
-            <span className="min-w-0 max-w-40 shrink-0 truncate text-[10px] text-muted-foreground">
+            <span className="min-w-0 max-w-40 shrink-0 truncate text-[12px] text-muted-foreground">
               {hit.rel}
             </span>
           </AgentSuggestionItem>
@@ -2017,6 +2610,11 @@ function AcpComposer({
       </AgentSuggestions>
     ) : commandSuggestions.length > 0 ? (
       <AgentSuggestions>
+        {usingCachedCommands ? (
+          <div className="px-2 py-1 text-[10.5px] text-muted-foreground">
+            Last known commands; this session has not reported its catalog.
+          </div>
+        ) : null}
         {commandSuggestions.map((command, index) => (
           <AgentSuggestionItem
             key={command.name}
@@ -2024,17 +2622,25 @@ function AcpComposer({
             onClick={() => applyCommand(command.name)}
           >
             <span className="font-medium">/{command.name}</span>
+            {command.inputHint ? (
+              <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground/70">
+                {command.inputHint}
+              </span>
+            ) : null}
             {command.description ? (
-              <span className="min-w-0 flex-1 truncate text-[10px] text-muted-foreground">
+              <span className="min-w-0 flex-1 truncate text-[12px] text-muted-foreground">
                 {command.description}
               </span>
             ) : null}
+            <span className="shrink-0 text-[9px] uppercase tracking-wide text-muted-foreground/50">
+              {command.source === "agni" ? "app" : "agent"}
+            </span>
           </AgentSuggestionItem>
         ))}
       </AgentSuggestions>
     ) : undefined;
   const attachmentRow =
-    attachments.length > 0 ? (
+    attachments.length > 0 || folderContexts.length > 0 ? (
       <AgentAttachmentRow>
         {attachments.map((attachment) => (
           <AgentAttachmentChip
@@ -2057,6 +2663,18 @@ function AcpComposer({
             }
           />
         ))}
+        {folderContexts.map((entry) => (
+          <AgentAttachmentChip
+            key={entry.path}
+            name={entry.label}
+            badge="folder"
+            onRemove={() =>
+              setFolderContexts((current) =>
+                current.filter((candidate) => candidate.path !== entry.path),
+              )
+            }
+          />
+        ))}
       </AgentAttachmentRow>
     ) : undefined;
 
@@ -2073,27 +2691,41 @@ function AcpComposer({
       />
       <AgentComposerFrame
         suggestions={suggestions}
-        attachments={attachmentRow}
+        attachments={
+          pasteNotice ? (
+            <>
+              {attachmentRow}
+              <p className="px-3 pt-1 text-[11px] text-primary">
+                {pasteNotice}
+              </p>
+            </>
+          ) : (
+            attachmentRow
+          )
+        }
         input={
           <AgentComposerTextarea
             ref={textareaRef}
             value={input}
             onChange={(event) => {
               const value = event.target.value;
+              const caret = event.target.selectionStart ?? value.length;
               setInput(value);
               setHighlightIndex(0);
               setAtHighlight(0);
+              setAtToken(canMention ? detectAtToken(value, caret) : null);
+              setSlashToken(detectSlashToken(value, caret));
+            }}
+            onSelect={(event) => {
+              const target = event.currentTarget;
+              const caret = target.selectionStart ?? target.value.length;
               setAtToken(
-                canMention
-                  ? detectAtToken(
-                      value,
-                      event.target.selectionStart ?? value.length,
-                    )
-                  : null,
+                canMention ? detectAtToken(target.value, caret) : null,
               );
+              setSlashToken(detectSlashToken(target.value, caret));
             }}
             onKeyDown={handleKeyDown}
-            onPaste={canAttach ? handleImagePaste : undefined}
+            onPaste={handlePaste}
             placeholder={placeholder}
             disabled={connection !== "ready"}
           />
@@ -2101,28 +2733,36 @@ function AcpComposer({
         toolbar={
           <>
             {canAttach ? (
-              <>
-                <input
-                  ref={imageInputRef}
-                  type="file"
-                  accept={attachmentAccept}
-                  multiple
-                  className="sr-only"
-                  onChange={(event) => void addAttachments(event.target.files)}
-                />
-                <AgentComposerIconButton
-                  label={attachmentLabel}
-                  disabled={attachments.length >= MAX_ATTACHMENTS}
-                  onClick={() => imageInputRef.current?.click()}
-                >
-                  <HugeiconsIcon
-                    icon={AttachmentIcon}
-                    size={14}
-                    strokeWidth={1.8}
-                  />
-                </AgentComposerIconButton>
-              </>
+              <input
+                ref={imageInputRef}
+                type="file"
+                accept={attachmentAccept}
+                multiple
+                className="sr-only"
+                onChange={(event) => void addAttachments(event.target.files)}
+              />
             ) : null}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <AgentComposerIconButton label="Attach context">
+                  <HugeiconsIcon icon={Add01Icon} size={14} strokeWidth={1.8} />
+                </AgentComposerIconButton>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent side="top" align="start" className="w-56">
+                <DropdownMenuItem
+                  disabled={!canAttach || attachments.length >= MAX_ATTACHMENTS}
+                  onSelect={() => imageInputRef.current?.click()}
+                >
+                  Files or images
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  disabled={folderContexts.length >= MAX_FOLDER_CONTEXTS}
+                  onSelect={() => void attachFolder()}
+                >
+                  Folder as context
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
             <span className="min-w-0 flex-1" />
             <AgentPicker
               workspace={workspace}
@@ -2169,6 +2809,7 @@ function AcpComposer({
                 align="end"
               />
             ) : null}
+            <ContextChip usage={usage} />
             {modelConfigOptions.map((option) =>
               option.type === "boolean" ? (
                 <ConfigToggle key={option.id} option={option} />
@@ -2192,7 +2833,10 @@ function AcpComposer({
               streaming={isStreaming}
               disabled={
                 connection !== "ready" ||
-                (!isStreaming && !input.trim() && attachments.length === 0)
+                (!isStreaming &&
+                  !input.trim() &&
+                  attachments.length === 0 &&
+                  folderContexts.length === 0)
               }
               onClick={() => (isStreaming ? client.cancel() : void submit())}
             />
@@ -2209,40 +2853,41 @@ function AcpComposer({
             </DialogDescription>
           </DialogHeader>
           <div className="max-h-64 space-y-0.5 overflow-y-auto">
-            {(modelState ? groupModelsByProvider(modelState.availableModels) : []).map(
-              (group) => (
-                <Fragment key={group.id || group.name || "ungrouped"}>
-                  {group.name ? (
-                    <div className="px-2 py-1 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-                      {formatProviderLabel(group.id, group.name)}
-                    </div>
-                  ) : null}
-                  {group.models.map((model) => (
-                    <label
-                      key={model.modelId}
-                      className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-[11px] hover:bg-foreground/[0.04]"
-                    >
-                      <input
-                        type="checkbox"
-                        checked={fanoutSelection.includes(model.modelId)}
-                        onChange={(event) =>
-                          setFanoutSelection((current) =>
-                            event.target.checked
-                              ? [...current, model.modelId]
-                              : current.filter((id) => id !== model.modelId),
-                          )
-                        }
-                      />
-                      <span className="min-w-0 flex-1 truncate">
-                        {group.name
-                          ? stripProviderPrefix(model.name, group.id, group.name)
-                          : model.name}
-                      </span>
-                    </label>
-                  ))}
-                </Fragment>
-              ),
-            )}
+            {(modelState
+              ? groupModelsByProvider(modelState.availableModels)
+              : []
+            ).map((group) => (
+              <Fragment key={group.id || group.name || "ungrouped"}>
+                {group.name ? (
+                  <div className="px-2 py-1 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+                    {formatProviderLabel(group.id, group.name)}
+                  </div>
+                ) : null}
+                {group.models.map((model) => (
+                  <label
+                    key={model.modelId}
+                    className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-[11px] hover:bg-foreground/[0.04]"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={fanoutSelection.includes(model.modelId)}
+                      onChange={(event) =>
+                        setFanoutSelection((current) =>
+                          event.target.checked
+                            ? [...current, model.modelId]
+                            : current.filter((id) => id !== model.modelId),
+                        )
+                      }
+                    />
+                    <span className="min-w-0 flex-1 truncate">
+                      {group.name
+                        ? stripProviderPrefix(model.name, group.id, group.name)
+                        : model.name}
+                    </span>
+                  </label>
+                ))}
+              </Fragment>
+            ))}
           </div>
           <div className="flex justify-end gap-2">
             <Button
@@ -2284,6 +2929,8 @@ function AcpPanelBody({
   workspace,
   onOpenFile,
   onOpenDiff,
+  runAvailable,
+  onRunProject,
   initialPrompt,
   onFanout,
   tabId,
@@ -2297,9 +2944,28 @@ function AcpPanelBody({
   resumeLatest,
   layoutMode,
   onToggleLayout,
+  onAskAside,
 }: Props) {
   const client = useAcpClient();
   const state = useAcpState();
+  const bridgeSessionKey = useAcpSessionKey();
+
+  // A harness keeps the MCP header it was given, so a permission-mode change has
+  // to be pushed into the live bridge grant or the tool surface would not narrow.
+  const preferredPolicy =
+    usePreferencesStore((s) => s.acpRuntimeMode[agent]) ?? DEFAULT_RUNTIME_MODE;
+  const planEnforcedByAgni =
+    preferredPolicy === "plan" &&
+    resolveCompatibleRuntimeMode("plan", state.modeState).clientEnforced ===
+      true;
+  const livePolicy = planEnforcedByAgni
+    ? "plan"
+    : (runtimeModeForCurrent(state.currentMode, state.modeState) ??
+      preferredPolicy);
+  useEffect(() => {
+    void syncAgentBridgeMode(bridgeSessionKey, livePolicy);
+  }, [bridgeSessionKey, livePolicy]);
+
   const modelOption = state.configOptions.find(
     (option) => option.category === "model" && option.type === "select",
   );
@@ -2344,6 +3010,12 @@ function AcpPanelBody({
   const defaultLabel = staticAgentLabel(agent);
   const [sessionSwitcherOpen, setSessionSwitcherOpen] = useState(false);
   const [extraFoldersOpen, setExtraFoldersOpen] = useState(false);
+  const [editIntent, setEditIntent] = useState<{
+    id: number;
+    text: string;
+    blocks: AttachedBlock[];
+  } | null>(null);
+  const queue = usePromptQueue(`${agent}:${cwd ?? ""}`);
   const extraFolderCount = usePreferencesStore(
     (s) => s.acpAdditionalDirectories.length,
   );
@@ -2385,6 +3057,35 @@ function AcpPanelBody({
     state.connection,
   ]);
 
+  /**
+   * A session picked in the history panel resumes that exact session, unlike
+   * `resumeLatest` which always takes the newest one.
+   */
+  const resumeRequest = useResumeRequestStore((state) => state.request);
+  useEffect(() => {
+    if (!resumeRequest || state.connection !== "ready") return;
+    const taken = useResumeRequestStore.getState().take(agent, cwd);
+    if (!taken) return;
+    if (state.capabilities.sessionResume) {
+      void runAcpAction(client, client.resumeSession(taken.sessionId));
+    } else if (state.capabilities.loadSession) {
+      void runAcpAction(client, client.loadSession(taken.sessionId));
+    } else {
+      client.setLocal({
+        rpcError: `${defaultLabel} cannot reopen a recorded session.`,
+      });
+    }
+  }, [
+    agent,
+    client,
+    cwd,
+    defaultLabel,
+    resumeRequest,
+    state.capabilities.loadSession,
+    state.capabilities.sessionResume,
+    state.connection,
+  ]);
+
   const wasStreaming = useRef(false);
   const soundsEnabled = usePreferencesStore((s) => s.promptSounds !== "off");
   useEffect(() => {
@@ -2412,13 +3113,34 @@ function AcpPanelBody({
     () => groupToolRuns(items, (tool) => tool.kind),
     [items],
   );
-  const turnsByEnd = useMemo(() => {
-    const map = new Map<number, ReturnType<typeof acpTurnFiles>[number]>();
+  const turns = useMemo(() => groupTurns(timeline), [timeline]);
+
+  // Changed files are grouped by turn in `acpTurnFiles`, keyed by the sequence of
+  // the message that opened the turn. The turn card uses its own id, so map by
+  // the user message id instead of guessing from sequences.
+  const turnFilesByTurnId = useMemo(() => {
+    const map = new Map<string, TurnFile[]>();
     for (const turn of acpTurnFiles(state.messages, state.tools)) {
-      map.set(turn.endSequence, turn);
+      map.set(`turn:${turn.id}`, turn.files);
     }
     return map;
   }, [state.messages, state.tools]);
+
+  // Live elapsed for the running turn. Re-renders once a second only while an
+  // agent is actually working.
+  const [turnStartedAt, setTurnStartedAt] = useState<number | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!state.isStreaming) {
+      setTurnStartedAt(null);
+      return;
+    }
+    setTurnStartedAt((current) => current ?? Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [state.isStreaming]);
+  const elapsedForRunning =
+    turnStartedAt === null ? null : formatElapsedMs(now - turnStartedAt);
 
   const minimap = useMemo(
     () =>
@@ -2498,6 +3220,60 @@ function AcpPanelBody({
     [tabId],
   );
 
+  // Find in thread. The query matches against the plain text already in the
+  // store, and the focused hit is scrolled into view by id, so no Markdown
+  // re-parse is needed to search.
+  const [findOpen, setFindOpen] = useState(false);
+  const [findQuery, setFindQuery] = useState("");
+  const [findActive, setFindActive] = useState(-1);
+  const searchDocs = useMemo(
+    () => [
+      ...state.messages.map((message) => ({
+        id: message.id,
+        text: message.text,
+      })),
+      ...state.tools.flatMap((tool) =>
+        tool.content.flatMap((content, index) =>
+          content.type === "content" && typeof content.content.text === "string"
+            ? [{ id: `${tool.id}:${index}`, text: content.content.text }]
+            : [],
+        ),
+      ),
+    ],
+    [state.messages, state.tools],
+  );
+  const findHits = useMemo(
+    () => findMatches(searchDocs, findQuery),
+    [searchDocs, findQuery],
+  );
+  const activeHit = findActive >= 0 ? findHits[findActive] : null;
+  useEffect(() => {
+    setFindActive(findHits.length > 0 ? 0 : -1);
+  }, [findHits.length]);
+
+  // Ring the row that owns the focused match, so stepping through hits is
+  // visible even when the match is deep inside a long message.
+  useEffect(() => {
+    if (!activeHit) return;
+    const row = document.querySelector(
+      `[data-thread-item="${CSS.escape(activeHit.id)}"]`,
+    );
+    row?.setAttribute("data-thread-hit", "active");
+    return () => row?.removeAttribute("data-thread-hit");
+  }, [activeHit]);
+
+  // Only the focused panel claims the shortcut, so several open threads do not
+  // race to open their own find bar.
+  useGlobalShortcuts(
+    {
+      "agent.find": () => {
+        setFindOpen(true);
+        setFindActive(-1);
+      },
+    },
+    { isDisabled: () => !active },
+  );
+
   useEffect(() => {
     if (tabId === undefined) return;
     reportAgentTabTitle(tabId, state.sessionTitle);
@@ -2559,6 +3335,15 @@ function AcpPanelBody({
         meta={meta}
         actions={
           <>
+            <AgentIconButton
+              label="Find in thread"
+              onClick={() => {
+                setFindOpen(true);
+                setFindActive(-1);
+              }}
+            >
+              <HugeiconsIcon icon={Search01Icon} size={15} />
+            </AgentIconButton>
             <AgentIconButton
               label={
                 layoutMode === "focus"
@@ -2637,6 +3422,29 @@ function AcpPanelBody({
         }
       />
 
+      {findOpen ? (
+        <AgentFindBar
+          query={findQuery}
+          onQuery={setFindQuery}
+          total={findHits.length}
+          active={findActive}
+          onStep={(direction) => {
+            const next = stepMatch(findActive, findHits.length, direction);
+            setFindActive(next);
+            const hit = next >= 0 ? findHits[next] : null;
+            if (!hit) return;
+            document
+              .querySelector(`[data-thread-item="${CSS.escape(hit.id)}"]`)
+              ?.scrollIntoView({ block: "center", behavior: "smooth" });
+          }}
+          onClose={() => {
+            setFindOpen(false);
+            setFindQuery("");
+            setFindActive(-1);
+          }}
+        />
+      ) : null}
+
       <AgentConversation
         busy={state.isStreaming}
         minimap={(controls) => (
@@ -2686,56 +3494,139 @@ function AcpPanelBody({
             hint="Mention files with @ and press Enter to send."
           />
         ) : (
-          <div className="space-y-4">
-            {timeline.map((item) => {
-              const key =
-                item.kind === "message"
-                  ? item.message.id
-                  : item.kind === "tool"
-                    ? item.tool.id
-                    : item.id;
-              const turn = turnsByEnd.get(item.sequence);
+          <div className="space-y-5">
+            {turns.map((turn, turnIndex) => {
+              const files = turnFilesByTurnId.get(turn.id) ?? [];
+              const isLastTurn = turnIndex === turns.length - 1;
+              const queued = isLastTurn ? queue.items : [];
+              const statuses = [...turn.activity, ...turn.exposed].flatMap(
+                (item) =>
+                  item.kind === "tool"
+                    ? [normalizeToolStatus(item.tool.status)]
+                    : item.kind === "tool-run"
+                      ? [item.status]
+                      : [],
+              );
+              const status =
+                turn.answer === null && state.isStreaming
+                  ? "running"
+                  : turnStatus(statuses);
+              const answerStreaming =
+                state.isStreaming &&
+                turn.answer !== null &&
+                turn.answer.id ===
+                  state.messages[state.messages.length - 1]?.id;
+
               return (
-                <Fragment key={key}>
-                  {item.kind === "message" ? (
-                    <Message
-                      message={item.message}
-                      streaming={
-                        state.isStreaming &&
-                        item.message.role === "agent" &&
-                        item.message.id ===
-                          state.messages[state.messages.length - 1]?.id
-                      }
-                    />
-                  ) : item.kind === "tool" ? (
-                    <ToolRow
-                      tool={item.tool}
-                      cwd={cwd}
-                      onOpenPath={onOpenFile}
-                    />
-                  ) : (
-                    <AgentToolGroup
-                      label={item.label}
-                      status={item.status}
-                      count={item.tools.length}
-                    >
-                      {item.tools.map((tool) => (
-                        <ToolRow
-                          key={tool.id}
-                          tool={tool}
-                          cwd={cwd}
-                          onOpenPath={onOpenFile}
-                        />
-                      ))}
-                    </AgentToolGroup>
-                  )}
-                  {turn ? (
-                    <AgentChangedFilesCard
-                      files={turn.files}
-                      onOpenDiff={onOpenDiff}
-                    />
+                <div key={turn.id} className="space-y-2">
+                  {turn.user ? (
+                    <div data-thread-item={turn.user.id}>
+                      <Message
+                        message={turn.user}
+                        canEdit={
+                          isLastTurn &&
+                          !state.isStreaming &&
+                          turn.answer === null
+                        }
+                        onEdit={(text, blocks) =>
+                          setEditIntent({ id: Date.now(), text, blocks })
+                        }
+                      />
+                    </div>
                   ) : null}
-                </Fragment>
+                  <AgentTurnCard
+                    status={status}
+                    summary={turnSummary(turn)}
+                    elapsed={status === "running" ? elapsedForRunning : null}
+                    runningStep={
+                      status === "running"
+                        ? turnRunningStep(
+                            turn,
+                            (tool) =>
+                              tool.title || tool.name || tool.kind || null,
+                          )
+                        : null
+                    }
+                    answer={
+                      turn.answer ? (
+                        <Message
+                          message={turn.answer}
+                          streaming={answerStreaming}
+                        />
+                      ) : null
+                    }
+                    activity={turn.activity.map((item) => (
+                      <TimelineRow
+                        key={itemKey(item)}
+                        item={item}
+                        cwd={cwd}
+                        onOpenPath={onOpenFile}
+                      />
+                    ))}
+                    exposed={
+                      turn.exposed.length > 0 ? (
+                        <div className="space-y-1">
+                          {turn.exposed.map((item) => (
+                            <TimelineRow
+                              key={itemKey(item)}
+                              item={item}
+                              cwd={cwd}
+                              onOpenPath={onOpenFile}
+                            />
+                          ))}
+                        </div>
+                      ) : null
+                    }
+                    queued={
+                      queued.length > 0 ? (
+                        <div className="space-y-1">
+                          {queued.map((item) => {
+                            const split = splitAttachedContext(item.text);
+                            return (
+                              <div
+                                key={item.id}
+                                className="rounded-lg border border-dashed border-border/60 bg-foreground/[0.02] px-2 py-1 text-[12px] leading-relaxed"
+                              >
+                                <span className="mr-1.5 align-middle text-[9.5px] font-medium uppercase tracking-wide text-muted-foreground/60">
+                                  Queued
+                                </span>
+                                <span className="whitespace-pre-wrap text-foreground/75">
+                                  {split.text}
+                                </span>
+                                {split.blocks.length > 0 ? (
+                                  <span className="ml-1.5 text-[11px] text-muted-foreground/60">
+                                    +{split.blocks.length} attached
+                                  </span>
+                                ) : null}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      ) : null
+                    }
+                    footer={
+                      files.length > 0 ? (
+                        <div className="flex items-end gap-2">
+                          <div className="min-w-0 flex-1">
+                            <AgentChangedFilesCard
+                              files={files}
+                              onOpenDiff={onOpenDiff}
+                            />
+                          </div>
+                          {runAvailable && onRunProject ? (
+                            <button
+                              type="button"
+                              onClick={onRunProject}
+                              className="mb-1 shrink-0 rounded border border-border/60 px-2 py-1 text-[11px] text-muted-foreground hover:text-foreground"
+                            >
+                              Run
+                            </button>
+                          ) : null}
+                        </div>
+                      ) : null
+                    }
+                  />
+                </div>
               );
             })}
           </div>
@@ -2749,7 +3640,7 @@ function AcpPanelBody({
         />
       ) : null}
       <ElicitationPrompt />
-      <PermissionPrompt />
+      <ApprovalBar />
       <PlanList />
       <AcpComposer
         agent={agent}
@@ -2765,7 +3656,17 @@ function AcpPanelBody({
         onOpenAgent={onOpenAgent}
         onActivateTab={onActivateTab}
         onSpawnAgent={onSpawnAgent}
+        tabId={tabId}
         openRequest={active ? pickerRequest : 0}
+        queue={queue}
+        editIntent={editIntent}
+        onEditConsumed={() => setEditIntent(null)}
+        onAskAside={
+          onAskAside
+            ? (question) =>
+                onAskAside(question, mainThreadContext(state.messages))
+            : undefined
+        }
       />
       <SessionSwitcherDialog
         open={sessionSwitcherOpen}
@@ -2801,6 +3702,8 @@ export function AcpPanel(props: Props) {
         installed,
         profiles,
         defaults: profileDefaults,
+        variant: props.variant ?? null,
+        spawnDepth: props.spawnDepth ?? 0,
       }),
     [
       installed,
@@ -2810,6 +3713,8 @@ export function AcpPanel(props: Props) {
       props.cwd,
       props.initialModel,
       props.profileId,
+      props.spawnDepth,
+      props.variant,
       props.workspace,
     ],
   );

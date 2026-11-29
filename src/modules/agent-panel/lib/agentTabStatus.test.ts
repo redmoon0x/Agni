@@ -26,6 +26,16 @@ describe("tabStatusFromRun", () => {
     expect(tabStatusFromRun("ready")).toBe("idle");
     expect(tabStatusFromRun("stopped")).toBe("idle");
   });
+
+  it("keeps an interrupted badge until a new run starts", () => {
+    const store = useAgentTabStatus.getState();
+    store.markInterrupted(3);
+    expect(useAgentTabStatus.getState().tabs[3]?.interrupted).toBe(true);
+    store.setStatus(3, "idle");
+    expect(useAgentTabStatus.getState().tabs[3]?.interrupted).toBe(true);
+    store.setStatus(3, "working");
+    expect(useAgentTabStatus.getState().tabs[3]?.interrupted).toBe(false);
+  });
 });
 
 describe("reportAgentTabStatus", () => {

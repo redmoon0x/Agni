@@ -40,6 +40,10 @@ type Props = {
     modelId: string | null,
     prompt: string,
   ) => void;
+  /** `/btw`: open a side thread seeded with the main thread's tail. */
+  onAskAside?: (tab: AgentTab, question: string, context: string) => void;
+  runAvailable?: boolean;
+  onRunProject?: () => void;
 };
 
 /**
@@ -62,6 +66,9 @@ export function AgentDock({
   onOpenAgent,
   onActivateTab,
   onSpawnAgent,
+  onAskAside,
+  runAvailable,
+  onRunProject,
 }: Props) {
   if (tabs.length === 0) {
     return (
@@ -105,6 +112,13 @@ export function AgentDock({
             onOpenAgent={onOpenAgent}
             onActivateTab={onActivateTab}
             onSpawnAgent={onSpawnAgent}
+            variant={tab.variant ?? null}
+            spawnDepth={tab.spawnDepth ?? 0}
+            onAskAside={
+              onAskAside
+                ? (question, context) => onAskAside(tab, question, context)
+                : undefined
+            }
             onFanout={(models) =>
               onFanout({
                 agent: tab.agent,
@@ -113,6 +127,8 @@ export function AgentDock({
                 models,
               })
             }
+            runAvailable={runAvailable}
+            onRunProject={onRunProject}
           />
         </div>
       ))}

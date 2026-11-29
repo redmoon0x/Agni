@@ -1,4 +1,4 @@
-export type ToolLike = { id: string; status: string };
+export type ToolLike = { id: string; status: string; kind?: string };
 
 export type ToolRunStatus =
   | "pending"
@@ -30,16 +30,44 @@ const STATUS_ORDER: readonly ToolRunStatus[] = [
   "success",
 ];
 
+/**
+ * ACP and Pi spell tool states differently (`failed` vs `error`, `in_progress`
+ * vs `running`). Normalizing here keeps a failed run from aggregating to
+ * success, which is what happened while the two vocabularies were compared
+ * directly.
+ */
+export function normalizeToolStatus(status: string): ToolRunStatus {
+  switch (status) {
+    case "error":
+    case "failed":
+      return "error";
+    case "running":
+    case "in_progress":
+    case "streaming":
+      return "running";
+    case "pending":
+    case "queued":
+      return "pending";
+    case "cancelled":
+    case "canceled":
+      return "cancelled";
+    default:
+      return "success";
+  }
+}
+
 function aggregateStatus(tools: ToolLike[]): ToolRunStatus {
+  const statuses = tools.map((tool) => normalizeToolStatus(tool.status));
   for (const status of STATUS_ORDER) {
-    if (tools.some((tool) => tool.status === status)) return status;
+    if (statuses.includes(status)) return status;
   }
   return "success";
 }
 
 /** Narrate a run of tools from their kinds, favoring the most specific verb. */
 export function toolRunLabel(kinds: readonly string[]): string {
-  const count = (kind: string) => kinds.filter((value) => value === kind).length;
+  const count = (kind: string) =>
+    kinds.filter((value) => value === kind).length;
   const commands = count("execute");
   const edits = count("edit") + count("delete") + count("move");
   const reads = count("read") + count("search");

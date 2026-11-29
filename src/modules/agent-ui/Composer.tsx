@@ -20,7 +20,7 @@ export function AgentSuggestions({
   return (
     <div
       className={cn(
-        "absolute inset-x-2 bottom-full z-10 mb-1 overflow-hidden rounded-xl border border-border/80 bg-popover shadow-lg ring-1 ring-foreground/5",
+        "absolute inset-x-2 bottom-full z-10 mb-2 max-h-80 min-w-64 overflow-y-auto rounded-xl border border-border/70 bg-popover p-1 shadow-xl ring-1 ring-black/5",
         className,
       )}
     >
@@ -44,10 +44,10 @@ export function AgentSuggestionItem({
       onMouseDown={(event) => event.preventDefault()}
       onClick={onClick}
       className={cn(
-        "flex w-full items-center gap-2 px-3 py-1.5 text-left text-[12px]",
+        "flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-[13px]",
         active
-          ? "bg-accent text-accent-foreground"
-          : "text-foreground hover:bg-foreground/[0.04]",
+          ? "bg-foreground/[0.07] text-foreground"
+          : "text-foreground/85 hover:bg-foreground/[0.04]",
       )}
     >
       {children}
@@ -69,17 +69,19 @@ export function AgentComposerFrame({
   hint?: string;
 }) {
   return (
-    <div className="relative mx-auto w-full max-w-[1120px] shrink-0 px-4 pb-3">
+    <div className="relative mx-auto w-full max-w-[980px] shrink-0 px-4 pb-4">
       {suggestions}
-      <div className="rounded-xl border border-border/70 bg-background/70 shadow-sm transition-colors focus-within:border-ring/60">
+      <div className="rounded-2xl border border-border/60 bg-background/85 shadow-[0_1px_2px_rgba(0,0,0,0.04),0_8px_24px_rgba(0,0,0,0.05)] transition-[border-color,box-shadow] focus-within:border-border focus-within:ring-[3px] focus-within:ring-primary/10">
         {attachments}
         {input}
-        <div className="flex flex-wrap items-center gap-1 px-2 pb-1.5">
+        <div className="flex flex-wrap items-center gap-1.5 px-2.5 pb-2">
           {toolbar}
         </div>
       </div>
       {hint ? (
-        <p className="mt-1 px-1 text-[11px] text-muted-foreground">{hint}</p>
+        <p className="mt-1.5 px-1 text-[11.5px] text-muted-foreground">
+          {hint}
+        </p>
       ) : null}
     </div>
   );
@@ -98,7 +100,7 @@ export function AgentComposerTextarea({
     const element = innerRef.current;
     if (!element || !autoSize) return;
     element.style.height = "auto";
-    element.style.height = `${Math.min(160, Math.max(64, element.scrollHeight))}px`;
+    element.style.height = `${Math.min(180, Math.max(76, element.scrollHeight))}px`;
   }, [autoSize]);
 
   useLayoutEffect(() => {
@@ -108,7 +110,8 @@ export function AgentComposerTextarea({
   const assignRef = (node: HTMLTextAreaElement | null) => {
     innerRef.current = node;
     if (typeof ref === "function") ref(node);
-    else if (ref) (ref as { current: HTMLTextAreaElement | null }).current = node;
+    else if (ref)
+      (ref as { current: HTMLTextAreaElement | null }).current = node;
   };
 
   return (
@@ -120,7 +123,7 @@ export function AgentComposerTextarea({
         onInput?.(event);
       }}
       className={cn(
-        "block max-h-40 min-h-16 w-full resize-none bg-transparent px-3 pt-3 text-[14px] leading-relaxed outline-none placeholder:text-muted-foreground/70 disabled:opacity-50",
+        "block max-h-[180px] min-h-[76px] w-full resize-none bg-transparent px-4 pt-3.5 pb-2 text-[15px] leading-[1.6] outline-none placeholder:text-muted-foreground disabled:opacity-50",
         className,
       )}
       {...props}
@@ -137,7 +140,7 @@ export function AgentComposerChip({
     <button
       type="button"
       className={cn(
-        "max-w-40 truncate rounded-md px-1.5 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-foreground/[0.05] hover:text-foreground disabled:opacity-40",
+        "max-w-44 truncate rounded-md px-2 py-1 text-[12px] font-medium text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground disabled:opacity-40",
         className,
       )}
       {...props}
@@ -152,14 +155,14 @@ export function AgentComposerIconButton({
   className,
   children,
   ...props
-}: ButtonHTMLAttributes<HTMLButtonElement> & { label: string }) {
+}: ComponentProps<"button"> & { label: string }) {
   return (
     <button
       type="button"
       title={label}
       aria-label={label}
       className={cn(
-        "grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-foreground/[0.05] hover:text-foreground disabled:opacity-40",
+        "grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground disabled:opacity-40",
         className,
       )}
       {...props}
@@ -184,11 +187,11 @@ export function AgentComposerSendButton({
       aria-label={streaming ? "Stop" : "Send"}
       disabled={disabled}
       onClick={onClick}
-      className="ml-0.5 flex size-7 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground transition-opacity disabled:opacity-35"
+      className="ml-0.5 flex size-8 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-sm transition-opacity hover:opacity-90 disabled:opacity-35"
     >
       <HugeiconsIcon
         icon={streaming ? Square01Icon : ArrowUp02Icon}
-        size={14}
+        size={15}
         strokeWidth={2.2}
       />
     </button>
@@ -196,7 +199,7 @@ export function AgentComposerSendButton({
 }
 
 export function AgentAttachmentRow({ children }: { children: ReactNode }) {
-  return <div className="flex flex-wrap gap-1.5 px-3 pt-2">{children}</div>;
+  return <div className="flex flex-wrap gap-1.5 px-3.5 pt-2.5">{children}</div>;
 }
 
 export function AgentAttachmentChip({
@@ -215,11 +218,11 @@ export function AgentAttachmentChip({
       type="button"
       title={`Remove ${name}`}
       onClick={onRemove}
-      className="flex max-w-36 items-center gap-1 rounded-md bg-foreground/[0.06] px-1.5 py-1 text-[10px] text-muted-foreground transition-colors hover:bg-foreground/[0.1] hover:text-foreground"
+      className="flex max-w-40 items-center gap-1.5 rounded-md bg-foreground/[0.06] px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:bg-foreground/[0.1] hover:text-foreground"
     >
       {preview ??
         (badge ? (
-          <span className="rounded-sm bg-foreground/[0.08] px-1 text-[9px] uppercase">
+          <span className="rounded-sm bg-foreground/[0.08] px-1 text-[9.5px] uppercase">
             {badge}
           </span>
         ) : null)}

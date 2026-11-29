@@ -1,14 +1,15 @@
 import { useEffect, useMemo, useRef } from "react";
 
 /**
- * Derives the explorer root from the terminal dock's active cwd (falling
- * back to the last known one, then workspace home). Editor/preview/git tabs
- * never drive this -- opening a new terminal from a file shouldn't hijack
- * the user's working directory context.
+ * Resolves the explorer root. An explicit project root wins; otherwise the
+ * terminal dock's active cwd is a convenience suggestion for a session that has
+ * no project yet (falling back to the last dock cwd, then the workspace home).
+ * Editor/preview/git tabs never drive this.
  */
 export function useWorkspaceCwd(
+  projectRoot: string | null,
   dockActiveCwd: string | null,
-  home: string | null,
+  fallback: string | null,
 ): { explorerRoot: string | null } {
   const lastDockCwd = useRef<string | null>(null);
 
@@ -17,8 +18,8 @@ export function useWorkspaceCwd(
   }, [dockActiveCwd]);
 
   const explorerRoot = useMemo<string | null>(() => {
-    return dockActiveCwd ?? lastDockCwd.current ?? home;
-  }, [dockActiveCwd, home]);
+    return projectRoot ?? dockActiveCwd ?? lastDockCwd.current ?? fallback;
+  }, [projectRoot, dockActiveCwd, fallback]);
 
   return { explorerRoot };
 }

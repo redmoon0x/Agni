@@ -5,6 +5,8 @@ export type TurnFile = {
   operation: string;
   insertions: number;
   deletions: number;
+  /** Unified patch the agent sent, so the turn card can show the diff inline. */
+  patch: string | null;
 };
 
 export type AcpTurnFiles = {
@@ -47,8 +49,10 @@ export function countTextChanges(
   if (oldLines.length === 0 && newLines.length === 0) {
     return { insertions: 0, deletions: 0 };
   }
-  if (oldLines.length === 0) return { insertions: newLines.length, deletions: 0 };
-  if (newLines.length === 0) return { insertions: 0, deletions: oldLines.length };
+  if (oldLines.length === 0)
+    return { insertions: newLines.length, deletions: 0 };
+  if (newLines.length === 0)
+    return { insertions: 0, deletions: oldLines.length };
   const counts = new Map<string, number>();
   for (const line of oldLines) counts.set(line, (counts.get(line) ?? 0) + 1);
   let additions = 0;
@@ -71,9 +75,7 @@ function addFiles(target: Map<string, TurnFile>, tool: AcpToolCall): void {
     if (content.type !== "diff") continue;
     const operation = content.changes[0]?.operation ?? "update";
     const path =
-      content.path ||
-      content.changes.find((change) => change.path)?.path ||
-      "";
+      content.path || content.changes.find((change) => change.path)?.path || "";
     if (!path) continue;
     const counts = content.patch
       ? countPatchLines(content.patch)
@@ -83,12 +85,18 @@ function addFiles(target: Map<string, TurnFile>, tool: AcpToolCall): void {
       existing.insertions += counts.insertions;
       existing.deletions += counts.deletions;
       existing.operation = operation;
+      if (content.patch) {
+        existing.patch = existing.patch
+          ? `${existing.patch}\n${content.patch}`
+          : content.patch;
+      }
     } else {
       target.set(path, {
         path,
         operation,
         insertions: counts.insertions,
         deletions: counts.deletions,
+        patch: content.patch ?? null,
       });
     }
   }

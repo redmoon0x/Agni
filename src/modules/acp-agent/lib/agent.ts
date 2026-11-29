@@ -10,8 +10,10 @@ export type AcpAgentFlavor = {
   /** Override the advertised capability when a harness lies about it. */
   supportsImagePrompts?: boolean;
   supportsAudioPrompts?: boolean;
-  /** Map Agni's four policies onto the harness's own mode ids. */
+  /** Map Agni's five policies onto the harness's own mode ids. */
   sessionModeForPolicy?: Partial<Record<AgniRuntimeMode, string | null>>;
+  /** The harness drops attachments when a prompt carries a slash command. */
+  rejectsAttachmentsOnCommands?: boolean;
   /** Extra copy for the permission card when the harness sends none. */
   extractPermissionQuestion?: (request: AcpPermissionRequest) => string | null;
   /** Cancel means "stop the turn" here, so the prompt must be resumed later. */

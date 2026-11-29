@@ -1,5 +1,6 @@
 import {
   Cancel01Icon,
+  Copy01Icon,
   PinIcon,
   PinOffIcon,
 } from "@hugeicons/core-free-icons";
@@ -7,15 +8,18 @@ import { HugeiconsIcon } from "@hugeicons/react";
 import { useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import { AgentIcon } from "@/modules/agent-panel/AgentIcon";
+import { useThreadUiStore } from "@/modules/agent-panel/lib/threadUiStore";
 import { baseName } from "@/modules/agent-ui/lib/path";
 import { usePreferencesStore } from "@/modules/settings/preferences";
+import { worktreeBranch } from "@/modules/source-control/lib/worktree";
 import type { AgentTab } from "@/modules/tabs/lib/useTabs";
 import { AgentElapsed } from "./AgentElapsed";
 import { AgentStatusDot } from "./AgentStatusDot";
 import { useAgentTabStatus } from "./lib/agentTabStatus";
 import { formatRelativeTime } from "./lib/relativeTime";
 import { handleAgentRowNavigation } from "./lib/rovingFocus";
-import { useThreadUiStore } from "@/modules/agent-panel/lib/threadUiStore";
+import { useWorktreeIntent } from "./lib/worktreeIntent";
+import { WorktreeDialog } from "./WorktreeDialog";
 
 type Props = {
   tab: AgentTab;
@@ -24,15 +28,27 @@ type Props = {
   title: string;
   onActivate: () => void;
   onClose: () => void;
+  /** Opens a sibling thread rooted in a freshly created worktree. */
+  onNewThreadAtPath: (tab: AgentTab, path: string) => void;
 };
 
 /** One open thread in the Threads list. */
-export function AgentSessionRow({ tab, active, title, onActivate, onClose }: Props) {
+export function AgentSessionRow({
+  tab,
+  active,
+  title,
+  onActivate,
+  onClose,
+  onNewThreadAtPath,
+}: Props) {
   const profiles = usePreferencesStore((state) => state.agentProfiles);
   const entry = useAgentTabStatus((state) => state.tabs[tab.id]);
   const status = entry?.status ?? "idle";
   const unread = entry?.unread ?? 0;
-  const lastVisitedAt = useThreadUiStore((state) => state.lastVisitedAt[tab.key] ?? null);
+  const interrupted = entry?.interrupted ?? false;
+  const lastVisitedAt = useThreadUiStore(
+    (state) => state.lastVisitedAt[tab.key] ?? null,
+  );
   const isPinned = useThreadUiStore((state) => state.pinned[tab.key] === true);
   const setPinned = useThreadUiStore((state) => state.setPinned);
   const setTitle = useThreadUiStore((state) => state.setTitle);
@@ -42,10 +58,17 @@ export function AgentSessionRow({ tab, active, title, onActivate, onClose }: Pro
   const profileLabel = profile?.label ?? "Default";
   const label = `${title}${tab.profileId ? ` · ${profileLabel}` : ""}`;
   const busy = status === "working" || status === "waiting";
+  const worktree = worktreeBranch(tab.cwd);
 
   const [renaming, setRenaming] = useState(false);
+  const [worktreeOpen, setWorktreeOpen] = useState(false);
   const [draft, setDraft] = useState(title);
   const inputRef = useRef<HTMLInputElement>(null);
+  const worktreeRequest = useWorktreeIntent((state) => state.tabId);
+  useEffect(() => {
+    if (worktreeRequest !== tab.id) return;
+    if (useWorktreeIntent.getState().take(tab.id)) setWorktreeOpen(true);
+  }, [tab.id, worktreeRequest]);
   useEffect(() => {
     if (renaming) {
       inputRef.current?.focus();
@@ -65,8 +88,9 @@ export function AgentSessionRow({ tab, active, title, onActivate, onClose }: Pro
   };
   const cancelRename = () => setRenaming(false);
 
-  const statusText =
-    status === "working"
+  const statusText = interrupted
+    ? "Interrupted"
+    : status === "working"
       ? "Working"
       : status === "waiting"
         ? "Waiting for you"
@@ -75,8 +99,9 @@ export function AgentSessionRow({ tab, active, title, onActivate, onClose }: Pro
           : unread > 0
             ? "Done"
             : "Idle";
-  const statusTone =
-    status === "working"
+  const statusTone = interrupted
+    ? "text-amber-500"
+    : status === "working"
       ? "text-primary"
       : status === "waiting"
         ? "text-amber-500"
@@ -137,7 +162,9 @@ export function AgentSessionRow({ tab, active, title, onActivate, onClose }: Pro
           <span className="mt-0.5 flex items-center gap-1 text-[11px]">
             <span
               className="max-w-24 shrink-0 truncate rounded border border-border/50 bg-foreground/[0.03] px-1 py-px text-[10px] uppercase tracking-wide text-muted-foreground"
-              title={profile?.accountLabel ?? profile?.label ?? "Default profile"}
+              title={
+                profile?.accountLabel ?? profile?.label ?? "Default profile"
+              }
             >
               {profileLabel}
             </span>
@@ -188,7 +215,11 @@ export function AgentSessionRow({ tab, active, title, onActivate, onClose }: Pro
               {title}
             </span>
             <span className="min-w-0 flex-1" />
-            <AgentStatusDot status={status} unread={unread} />
+            <AgentStatusDot
+              status={status}
+              unread={unread}
+              interrupted={interrupted}
+            />
             <AgentElapsed
               tabId={tab.id}
               className="text-[11px] font-medium text-primary/90"
@@ -207,13 +238,30 @@ export function AgentSessionRow({ tab, active, title, onActivate, onClose }: Pro
           <span className="mt-0.5 flex items-center gap-1 text-[11px]">
             <span
               className="max-w-24 shrink-0 truncate rounded border border-border/50 bg-foreground/[0.03] px-1 py-px text-[10px] uppercase tracking-wide text-muted-foreground"
-              title={profile?.accountLabel ?? profile?.label ?? "Default profile"}
+              title={
+                profile?.accountLabel ?? profile?.label ?? "Default profile"
+              }
             >
               {profileLabel}
             </span>
             <span className="truncate text-muted-foreground">
               {tab.cwd ? baseName(tab.cwd) : "No folder"}
             </span>
+            {worktree ? (
+              <span
+                className="max-w-24 shrink-0 truncate rounded border border-primary/30 bg-primary/10 px-1 py-px text-[10px] font-medium text-primary"
+                title={`Worktree: ${tab.cwd}`}
+              >
+                WT · {worktree}
+              </span>
+            ) : tab.cwd ? (
+              <span
+                className="shrink-0 rounded border border-border/50 bg-foreground/[0.03] px-1 py-px text-[10px] font-medium uppercase tracking-wide text-muted-foreground"
+                title={`Local checkout: ${tab.cwd}`}
+              >
+                Local
+              </span>
+            ) : null}
             {tab.initialModel ? (
               <>
                 <span className="text-muted-foreground/30">·</span>
@@ -234,6 +282,17 @@ export function AgentSessionRow({ tab, active, title, onActivate, onClose }: Pro
       )}
       {!renaming ? (
         <span className="mt-0.5 flex shrink-0 items-center gap-0.5">
+          {tab.cwd ? (
+            <button
+              type="button"
+              onClick={() => setWorktreeOpen(true)}
+              aria-label={`Worktree for ${label}`}
+              title={worktree ? "Worktree" : "New worktree thread"}
+              className="grid size-5 place-items-center rounded text-muted-foreground opacity-0 transition-opacity hover:bg-foreground/[0.08] hover:text-foreground focus-visible:opacity-100 group-hover:opacity-70"
+            >
+              <HugeiconsIcon icon={Copy01Icon} size={10} strokeWidth={2} />
+            </button>
+          ) : null}
           <button
             type="button"
             onClick={() => setPinned(tab.key, !isPinned)}
@@ -258,6 +317,13 @@ export function AgentSessionRow({ tab, active, title, onActivate, onClose }: Pro
           </button>
         </span>
       ) : null}
+      <WorktreeDialog
+        tab={tab}
+        title={title}
+        open={worktreeOpen}
+        onOpenChange={setWorktreeOpen}
+        onOpenThread={(path) => onNewThreadAtPath(tab, path)}
+      />
     </div>
   );
 }

@@ -15,7 +15,9 @@ export function AgentConversation({
   /** True while the agent is still producing output (read mode indicator). */
   busy?: boolean;
   /** Optional right-edge scrubber, given a scroll controller. */
-  minimap?: (controls: { jumpToFraction: (fraction: number) => void }) => ReactNode;
+  minimap?: (controls: {
+    jumpToFraction: (fraction: number) => void;
+  }) => ReactNode;
 }) {
   const { scrollRef, contentRef, isAtBottom, scrollToBottom } =
     useStickToBottom({
@@ -31,7 +33,7 @@ export function AgentConversation({
       >
         <div
           ref={contentRef}
-          className="mx-auto flex min-h-full w-full max-w-[1120px] flex-col px-4 py-4"
+          className="mx-auto flex min-h-full w-full max-w-[880px] flex-col px-5 py-5"
         >
           {children}
         </div>
@@ -40,7 +42,7 @@ export function AgentConversation({
         <button
           type="button"
           onClick={() => void scrollToBottom("smooth")}
-          className="absolute bottom-2 left-1/2 z-10 flex -translate-x-1/2 items-center gap-1 rounded-full border border-border/70 bg-popover/95 px-2 py-1 text-[12px] text-muted-foreground shadow-sm backdrop-blur transition-colors motion-reduce:transition-none hover:text-foreground"
+          className="absolute bottom-3 left-1/2 z-10 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-border/70 bg-popover/95 px-3 py-1.5 text-[12px] font-medium text-muted-foreground shadow-md backdrop-blur transition-colors motion-reduce:transition-none hover:text-foreground"
         >
           <HugeiconsIcon icon={ArrowDown01Icon} size={11} strokeWidth={2} />
           {busy ? "New output · jump to latest" : "Latest"}
@@ -59,8 +61,7 @@ export function AgentConversation({
               if (!element) return;
               const max = element.scrollHeight - element.clientHeight;
               if (max <= 0) return;
-              element.scrollTop =
-                Math.min(1, Math.max(0, fraction)) * max;
+              element.scrollTop = Math.min(1, Math.max(0, fraction)) * max;
             },
           })}
         </div>

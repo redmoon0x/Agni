@@ -1,6 +1,7 @@
-use std::io::Write;
-use std::path::{Path, PathBuf};
 use std::io::Read;
+use std::io::Write;
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
 use std::process::{ChildStderr, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -15,7 +16,9 @@ use tauri::ipc::Channel;
 use crate::modules::jsonl::{
     read_lf_records, MAX_OUTBOUND_PROTOCOL_RECORD_BYTES, MAX_PROTOCOL_RECORD_BYTES,
 };
-use crate::modules::workspace::{authorize_spawn_cwd, authorize_user_spawn_cwd, WorkspaceEnv, WorkspaceRegistry};
+use crate::modules::workspace::{
+    authorize_spawn_cwd, authorize_user_spawn_cwd, WorkspaceEnv, WorkspaceRegistry,
+};
 
 const MAX_STDERR_LINE_BYTES: usize = 16 * 1024;
 const MAX_OMP_MCP_CONFIG_BYTES: u64 = 1024 * 1024;
@@ -298,6 +301,121 @@ pub async fn acp_registry_list() -> Result<AcpRegistry, String> {
             .take(250)
             .collect(),
     })
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AcpSkillInventory {
+    pub agent: String,
+    pub names: Vec<String>,
+}
+
+fn collect_skill_names(root: &Path, out: &mut BTreeSet<String>) {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        if !kind.is_dir() {
+            continue;
+        }
+        if let Some(name) = entry.file_name().to_str() {
+            if !name.is_empty() && !name.starts_with('.') {
+                out.insert(name.to_string());
+            }
+        }
+    }
+}
+
+/// Directory names only: no absolute paths, file bodies or secrets leave Rust.
+#[tauri::command]
+pub fn acp_skill_inventory(project_root: Option<String>) -> Vec<AcpSkillInventory> {
+    let Some(home) = dirs::home_dir() else {
+        return Vec::new();
+    };
+    let project = project_root.map(PathBuf::from);
+    let shared_home = home.join(".agents/skills");
+    let shared_project = project.as_ref().map(|path| path.join(".agents/skills"));
+    let mut inventories = Vec::new();
+    for (agent, roots) in [
+        (
+            "claude",
+            vec![
+                home.join(".claude/skills"),
+                project
+                    .as_ref()
+                    .map(|path| path.join(".claude/skills"))
+                    .unwrap_or_default(),
+            ],
+        ),
+        (
+            "opencode",
+            vec![
+                home.join(".config/opencode/skills"),
+                project
+                    .as_ref()
+                    .map(|path| path.join(".opencode/skills"))
+                    .unwrap_or_default(),
+                shared_home.clone(),
+                shared_project.clone().unwrap_or_default(),
+            ],
+        ),
+        (
+            "kilo",
+            vec![
+                home.join(".config/kilo/skills"),
+                home.join(".kilo/skills"),
+                home.join(".kilocode/skills"),
+                shared_home,
+                shared_project.unwrap_or_default(),
+            ],
+        ),
+        (
+            "commandcode",
+            vec![
+                home.join(".commandcode/skills"),
+                project
+                    .as_ref()
+                    .map(|path| path.join(".commandcode/skills"))
+                    .unwrap_or_default(),
+            ],
+        ),
+        (
+            "hermes",
+            vec![
+                home.join(".hermes/skills"),
+                project
+                    .as_ref()
+                    .map(|path| path.join(".hermes/skills"))
+                    .unwrap_or_default(),
+            ],
+        ),
+        (
+            "omp",
+            vec![
+                home.join(".pi/agent/skills"),
+                project
+                    .as_ref()
+                    .map(|path| path.join(".pi/skills"))
+                    .unwrap_or_default(),
+            ],
+        ),
+    ] {
+        let mut names = BTreeSet::new();
+        for root in roots {
+            if root.as_os_str().is_empty() {
+                continue;
+            }
+            collect_skill_names(&root, &mut names);
+        }
+        inventories.push(AcpSkillInventory {
+            agent: agent.into(),
+            names: names.into_iter().collect(),
+        });
+    }
+    inventories
 }
 
 fn sanitize_registry_agent(agent: RawAcpRegistryAgent) -> Option<AcpRegistryAgent> {
@@ -590,7 +708,12 @@ fn read_omp_mcp_file(path: &Path) -> Result<Value, String> {
     let file = match std::fs::File::open(path) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Value::Null),
-        Err(error) => return Err(format!("Cannot read OMP MCP config {}: {error}", path.display())),
+        Err(error) => {
+            return Err(format!(
+                "Cannot read OMP MCP config {}: {error}",
+                path.display()
+            ))
+        }
     };
     if file.metadata().map_err(|error| error.to_string())?.len() > MAX_OMP_MCP_CONFIG_BYTES {
         return Err(format!("OMP MCP config {} exceeds 1 MiB", path.display()));
@@ -605,7 +728,10 @@ fn read_omp_mcp_file(path: &Path) -> Result<Value, String> {
     let config: Value = serde_json::from_slice(&content)
         .map_err(|error| format!("Invalid OMP MCP config {}: {error}", path.display()))?;
     if !config.is_object() {
-        return Err(format!("Invalid OMP MCP config {}: expected an object", path.display()));
+        return Err(format!(
+            "Invalid OMP MCP config {}: expected an object",
+            path.display()
+        ));
     }
     Ok(config)
 }
@@ -619,13 +745,24 @@ fn expand_omp_mcp_env(value: &mut Value, env: &[(String, String)]) {
             while let Some(start) = rest.find("${") {
                 expanded.push_str(&rest[..start]);
                 let candidate = &rest[start + 2..];
-                let Some(end) = candidate.find('}') else { rest = &rest[start..]; break; };
+                let Some(end) = candidate.find('}') else {
+                    rest = &rest[start..];
+                    break;
+                };
                 let expression = &candidate[..end];
-                let (name, fallback) = expression.split_once(":-").map_or((expression, None), |(key, default)| (key, Some(default)));
-                let resolved = env.iter().rev().find(|(key, _)| key == name).map(|(_, value)| value.clone())
+                let (name, fallback) = expression
+                    .split_once(":-")
+                    .map_or((expression, None), |(key, default)| (key, Some(default)));
+                let resolved = env
+                    .iter()
+                    .rev()
+                    .find(|(key, _)| key == name)
+                    .map(|(_, value)| value.clone())
                     .or_else(|| std::env::var(name).ok());
                 match resolved {
-                    Some(value) if !value.is_empty() || fallback.is_none() => expanded.push_str(&value),
+                    Some(value) if !value.is_empty() || fallback.is_none() => {
+                        expanded.push_str(&value)
+                    }
                     _ => expanded.push_str(fallback.unwrap_or(&rest[start..start + 2 + end + 1])),
                 }
                 rest = &candidate[end + 1..];
@@ -633,24 +770,81 @@ fn expand_omp_mcp_env(value: &mut Value, env: &[(String, String)]) {
             expanded.push_str(rest);
             *text = expanded;
         }
-        Value::Array(items) => { for item in items { expand_omp_mcp_env(item, env); } }
-        Value::Object(items) => { for item in items.values_mut() { expand_omp_mcp_env(item, env); } }
+        Value::Array(items) => {
+            for item in items {
+                expand_omp_mcp_env(item, env);
+            }
+        }
+        Value::Object(items) => {
+            for item in items.values_mut() {
+                expand_omp_mcp_env(item, env);
+            }
+        }
         _ => {}
     }
 }
 
 fn omp_agent_dir(env: &[(String, String)], args: &[String]) -> Result<PathBuf, String> {
-    let value = |name: &str| env.iter().rev().find(|(key, _)| key == name).map(|(_, value)| value.clone())
-        .or_else(|| std::env::var(name).ok());
-    let profile = args.windows(2).find(|pair| pair[0] == "--profile").map(|pair| pair[1].clone())
-        .or_else(|| args.iter().find_map(|arg| arg.strip_prefix("--profile=").map(str::to_owned)))
-        .or_else(|| value("OMP_PROFILE")).or_else(|| value("PI_PROFILE"));
+    let value = |name: &str| {
+        env.iter()
+            .rev()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value.clone())
+            .or_else(|| std::env::var(name).ok())
+    };
+    let profile = args
+        .windows(2)
+        .find(|pair| pair[0] == "--profile")
+        .map(|pair| pair[1].clone())
+        .or_else(|| {
+            args.iter()
+                .find_map(|arg| arg.strip_prefix("--profile=").map(str::to_owned))
+        })
+        .or_else(|| value("OMP_PROFILE"))
+        .or_else(|| value("PI_PROFILE"));
     let home = dirs::home_dir().ok_or("Cannot find the home directory for OMP MCP config")?;
     let profile = profile.filter(|name| !name.is_empty() && name != "default");
     if let Some(name) = &profile {
-        if name.len() > 64 || !name.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
-            || name.ends_with('.') || !name.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'-' | b'_' | b'.'))
-            || matches!(name.split('.').next().unwrap_or("").to_ascii_lowercase().as_str(), "con" | "prn" | "aux" | "nul" | "com0" | "com1" | "com2" | "com3" | "com4" | "com5" | "com6" | "com7" | "com8" | "com9" | "lpt0" | "lpt1" | "lpt2" | "lpt3" | "lpt4" | "lpt5" | "lpt6" | "lpt7" | "lpt8" | "lpt9") {
+        if name.len() > 64
+            || !name.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
+            || name.ends_with('.')
+            || !name.bytes().all(|byte| {
+                byte.is_ascii_lowercase()
+                    || byte.is_ascii_digit()
+                    || matches!(byte, b'-' | b'_' | b'.')
+            })
+            || matches!(
+                name.split('.')
+                    .next()
+                    .unwrap_or("")
+                    .to_ascii_lowercase()
+                    .as_str(),
+                "con"
+                    | "prn"
+                    | "aux"
+                    | "nul"
+                    | "com0"
+                    | "com1"
+                    | "com2"
+                    | "com3"
+                    | "com4"
+                    | "com5"
+                    | "com6"
+                    | "com7"
+                    | "com8"
+                    | "com9"
+                    | "lpt0"
+                    | "lpt1"
+                    | "lpt2"
+                    | "lpt3"
+                    | "lpt4"
+                    | "lpt5"
+                    | "lpt6"
+                    | "lpt7"
+                    | "lpt8"
+                    | "lpt9"
+            )
+        {
             return Err("Invalid OMP profile name".into());
         }
     }
@@ -667,12 +861,16 @@ fn omp_agent_dir(env: &[(String, String)], args: &[String]) -> Result<PathBuf, S
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     if let Some(xdg) = value("XDG_DATA_HOME") {
         let candidate = PathBuf::from(xdg).join("omp");
-        let candidate = profile.as_ref().map_or(candidate.clone(), |name| candidate.join("profiles").join(name));
+        let candidate = profile.as_ref().map_or(candidate.clone(), |name| {
+            candidate.join("profiles").join(name)
+        });
         if candidate.is_dir() {
             root = PathBuf::from(value("XDG_DATA_HOME").unwrap()).join("omp");
         }
     }
-    if let Some(name) = profile { root = root.join("profiles").join(name); }
+    if let Some(name) = profile {
+        root = root.join("profiles").join(name);
+    }
     Ok(root.join("agent"))
 }
 
@@ -753,7 +951,10 @@ fn spawn_session(
     let job = match crate::modules::pty::job::PtyJob::create_for(child.id()) {
         Ok(job) => Some(job),
         Err(error) => {
-            log::warn!("ACP job-object setup failed for pid={}: {error}", child.id());
+            log::warn!(
+                "ACP job-object setup failed for pid={}: {error}",
+                child.id()
+            );
             None
         }
     };
@@ -918,10 +1119,7 @@ pub(crate) fn validate_custom_args(args: &[String]) -> Result<(), String> {
         return Err("The ACP command has too many arguments".into());
     }
     if args.iter().any(|arg| {
-        arg.len() > 512
-            || arg.contains('\0')
-            || arg.contains('\n')
-            || arg.contains('\r')
+        arg.len() > 512 || arg.contains('\0') || arg.contains('\n') || arg.contains('\r')
     }) {
         return Err("The ACP command has an invalid argument".into());
     }
@@ -949,9 +1147,9 @@ pub(crate) fn validate_managed_env(env: &[AcpEnvVar]) -> Result<(), String> {
             (None, Some(account)) => {
                 !account.is_empty()
                     && account.len() <= 200
-                    && account
-                        .bytes()
-                        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b':' | b'_' | b'-' | b'.'))
+                    && account.bytes().all(|byte| {
+                        byte.is_ascii_alphanumeric() || matches!(byte, b':' | b'_' | b'-' | b'.')
+                    })
             }
             (None, None) => false,
         };
@@ -1104,7 +1302,10 @@ pub fn acp_stop(state: tauri::State<'_, AcpState>, session_id: u64) -> Result<()
 pub fn acp_close_all(state: tauri::State<'_, AcpState>) -> Result<(), String> {
     let sessions = {
         let mut table = state.sessions.lock().map_err(|_| "ACP state poisoned")?;
-        table.drain().map(|(_, session)| session).collect::<Vec<_>>()
+        table
+            .drain()
+            .map(|(_, session)| session)
+            .collect::<Vec<_>>()
     };
     for session in sessions {
         kill_process_tree(&session);
@@ -1330,14 +1531,19 @@ mod tests {
 
     #[test]
     fn omp_mcp_config_uses_the_selected_profile_directory() {
-        let root = omp_agent_dir(&[("PI_CODING_AGENT_DIR".into(), "other-account".into())], &["--profile=work".into()]).unwrap();
+        let root = omp_agent_dir(
+            &[("PI_CODING_AGENT_DIR".into(), "other-account".into())],
+            &["--profile=work".into()],
+        )
+        .unwrap();
         assert!(root.ends_with(Path::new("profiles").join("work").join("agent")));
         assert!(omp_agent_dir(&[], &["--profile=../other".into()]).is_err());
     }
 
     #[test]
     fn omp_mcp_file_rejects_invalid_json() {
-        let path = std::env::temp_dir().join(format!("agni-omp-mcp-test-{}.json", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("agni-omp-mcp-test-{}.json", std::process::id()));
         std::fs::write(&path, b"not json").unwrap();
         assert!(read_omp_mcp_file(&path).is_err());
         std::fs::remove_file(path).unwrap();
@@ -1345,7 +1551,10 @@ mod tests {
 
     #[test]
     fn message_requires_jsonrpc_envelope() {
-        assert!(validate_message(&serde_json::json!({"jsonrpc": "2.0", "method": "initialize"})).is_ok());
+        assert!(
+            validate_message(&serde_json::json!({"jsonrpc": "2.0", "method": "initialize"}))
+                .is_ok()
+        );
         assert!(validate_message(&serde_json::json!({"jsonrpc": "1.0"})).is_err());
         assert!(validate_message(&serde_json::json!({"method": "initialize"})).is_err());
         assert!(validate_message(&serde_json::json!(["initialize"])).is_err());
@@ -1392,8 +1601,8 @@ mod tests {
                 secret: Some("profile:KEY".into()),
             },
         ];
-        let resolved = resolve_env_with(&env, &|account| Ok(format!("secret:{account}")))
-            .expect("resolves");
+        let resolved =
+            resolve_env_with(&env, &|account| Ok(format!("secret:{account}"))).expect("resolves");
         assert_eq!(
             resolved,
             vec![

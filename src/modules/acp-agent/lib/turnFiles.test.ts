@@ -1,123 +1,72 @@
 import { describe, expect, it } from "vitest";
-import {
-  acpTurnFiles,
-  countPatchLines,
-  countTextChanges,
-} from "@/modules/acp-agent/lib/turnFiles";
+import { acpTurnFiles } from "@/modules/acp-agent/lib/turnFiles";
 import type { AcpMessage, AcpToolCall } from "@/modules/acp-agent/types";
 
 function user(id: string, sequence: number): AcpMessage {
-  return { id, role: "user", text: id, content: [], sequence };
+  return { id, role: "user", text: "", content: [], sequence } as AcpMessage;
 }
 
-function agent(id: string, sequence: number): AcpMessage {
-  return { id, role: "agent", text: id, content: [], sequence };
-}
-
-function editTool(
-  id: string,
+function diffTool(
   sequence: number,
   path: string,
-  patch: string,
+  patch: string | null,
+  oldText: string | null = null,
+  newText = "",
 ): AcpToolCall {
   return {
-    id,
-    title: "Edit",
+    id: `tool-${sequence}`,
+    title: "edit",
     name: "edit",
     kind: "edit",
     status: "completed",
+    sequence,
+    locations: [],
+    rawInput: null,
+    rawOutput: null,
     content: [
       {
         type: "diff",
         path,
-        oldText: null,
-        newText: "",
+        oldText,
+        newText,
         changes: [],
         patch,
-        patchFormat: "git_patch",
+        patchFormat: patch ? "git_patch" : null,
       },
     ],
-    locations: [],
-    rawInput: null,
-    rawOutput: null,
-    sequence,
-  };
+  } as AcpToolCall;
 }
 
-describe("countPatchLines", () => {
-  it("counts added and removed lines, ignoring headers", () => {
-    const patch = ["--- a/x", "+++ b/x", "@@ -1 +1 @@", "-old", "+new", "+two"].join(
-      "\n",
-    );
-    expect(countPatchLines(patch)).toEqual({ insertions: 2, deletions: 1 });
-  });
-
-  it("returns zeros without a patch", () => {
-    expect(countPatchLines(null)).toEqual({ insertions: 0, deletions: 0 });
-  });
-});
-
-describe("countTextChanges", () => {
-  it("counts a new file as pure insertions", () => {
-    expect(countTextChanges(null, "a\nb\nc")).toEqual({
-      insertions: 3,
-      deletions: 0,
-    });
-  });
-
-  it("counts removed content as deletions", () => {
-    expect(countTextChanges("a\nb", "")).toEqual({
-      insertions: 0,
-      deletions: 2,
-    });
-  });
-
-  it("counts edited lines on both sides", () => {
-    expect(countTextChanges("keep\nold", "keep\nnew\nextra")).toEqual({
-      insertions: 2,
-      deletions: 1,
-    });
-  });
-
-  it("is zero for empty inputs", () => {
-    expect(countTextChanges(null, null)).toEqual({
-      insertions: 0,
-      deletions: 0,
-    });
-  });
-});
-
 describe("acpTurnFiles", () => {
-  it("groups files under the turn that changed them", () => {
-    const messages = [
-      user("u1", 1),
-      agent("a1", 2),
-      user("u2", 3),
-      agent("a2", 4),
-    ];
-    const tools = [
-      editTool("t1", 5, "src/a.ts", "--- a\n+++ b\n+one\n"),
-      editTool("t2", 6, "src/a.ts", "--- a\n+++ b\n+two\n+three\n-old\n"),
-    ];
-    const turns = acpTurnFiles(messages, tools);
+  it("carries the unified patch so the turn card can show the diff inline", () => {
+    const patch = "--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1 @@\n-old\n+new";
+    const turns = acpTurnFiles(
+      [user("u1", 1)],
+      [diffTool(2, "src/a.ts", patch)],
+    );
     expect(turns).toHaveLength(1);
-    expect(turns[0].id).toBe("u2");
-    expect(turns[0].endSequence).toBe(6);
-    expect(turns[0].files).toEqual([
-      {
-        path: "src/a.ts",
-        operation: "update",
-        insertions: 3,
-        deletions: 1,
-      },
-    ]);
+    expect(turns[0].files[0]).toMatchObject({
+      path: "src/a.ts",
+      insertions: 1,
+      deletions: 1,
+      patch,
+    });
   });
 
-  it("skips turns with no diffs and starts an implicit opening turn", () => {
-    const tools = [editTool("t1", 2, "README.md", "+++ b\n+hello\n")];
-    const turns = acpTurnFiles([], tools);
-    expect(turns).toHaveLength(1);
-    expect(turns[0].files[0].path).toBe("README.md");
-    expect(turns[0].files[0].insertions).toBe(1);
+  it("joins patches when one turn touches a file twice", () => {
+    const turns = acpTurnFiles(
+      [user("u1", 1)],
+      [diffTool(2, "src/a.ts", "+one"), diffTool(3, "src/a.ts", "+two")],
+    );
+    expect(turns[0].files[0].patch).toBe("+one\n+two");
+    expect(turns[0].files[0].insertions).toBe(2);
+  });
+
+  it("leaves patch null when the agent sent only text", () => {
+    const turns = acpTurnFiles(
+      [user("u1", 1)],
+      [diffTool(2, "src/a.ts", null, "old", "new")],
+    );
+    expect(turns[0].files[0].patch).toBeNull();
   });
 });

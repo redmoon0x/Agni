@@ -100,7 +100,9 @@ export function reduceAcpFrame(state: AcpStore, frame: AcpFrame): AcpStore {
         rpcError: frame.message,
         isStreaming: false,
         permission: null,
+        pendingPermissions: [],
         elicitation: null,
+        pendingElicitations: [],
       };
     case "exit":
       return {
@@ -109,7 +111,9 @@ export function reduceAcpFrame(state: AcpStore, frame: AcpFrame): AcpStore {
         sessionId: null,
         isStreaming: false,
         permission: null,
+        pendingPermissions: [],
         elicitation: null,
+        pendingElicitations: [],
         processError:
           state.diagnostic ??
           (frame.code === 0 || frame.code === null
@@ -247,7 +251,9 @@ function reduceAcpSetup(
           ? state.modelState
           : parseModelState(result.models),
       permission: null,
+      pendingPermissions: [],
       elicitation: null,
+      pendingElicitations: [],
     };
   }
 
@@ -265,7 +271,9 @@ function reduceAcpSetup(
           ? state.modelState
           : parseModelState(result.models),
       permission: null,
+      pendingPermissions: [],
       elicitation: null,
+      pendingElicitations: [],
     };
   }
 
@@ -280,7 +288,9 @@ function reduceAcpSetup(
     currentMode: modeState?.currentModeId ?? null,
     modelState: parseModelState(result?.models),
     permission: null,
+    pendingPermissions: [],
     elicitation: null,
+    pendingElicitations: [],
   };
 }
 
@@ -289,16 +299,37 @@ function reduceAcpRequest(
   frame: Extract<AcpFrame, { kind: "request" }>,
 ): AcpStore {
   if (frame.request === "permission") {
+    // A second request while one is pending queues behind it. Overwriting would
+    // drop the first request's id, and the agent would wait on it forever.
+    if (state.permission) {
+      return { ...state, pendingPermissions: [...state.pendingPermissions, frame.value] };
+    }
     return { ...state, permission: frame.value };
   }
   if (frame.request === "elicitation") {
+    if (state.elicitation) {
+      return { ...state, pendingElicitations: [...state.pendingElicitations, frame.value] };
+    }
     return { ...state, elicitation: frame.value };
   }
-  // elicitation/complete: only clears the matching URL elicitation.
+  // elicitation/complete: clears the matching URL elicitation, queued or shown.
   const current = state.elicitation;
-  return current?.mode === "url" && current.elicitationId === frame.elicitationId
-    ? { ...state, elicitation: null }
-    : state;
+  const isShown =
+    current?.mode === "url" && current.elicitationId === frame.elicitationId;
+  if (isShown) {
+    return {
+      ...state,
+      elicitation: state.pendingElicitations[0] ?? null,
+      pendingElicitations: state.pendingElicitations.slice(1),
+    };
+  }
+  return {
+    ...state,
+    pendingElicitations: state.pendingElicitations.filter(
+      (entry) =>
+        !(entry.mode === "url" && entry.elicitationId === frame.elicitationId),
+    ),
+  };
 }
 
 export function asObject(value: unknown): Record<string, unknown> | null {

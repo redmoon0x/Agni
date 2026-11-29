@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
-import type { AgentTab } from "@/modules/tabs/lib/useTabs";
 import {
   filterThreads,
   groupThreads,
+  threadStatusPriority,
   threadTitle,
 } from "@/modules/agent-panel/lib/threads";
+import type { AgentTab } from "@/modules/tabs/lib/useTabs";
 
 function tab(patch: Partial<AgentTab>): AgentTab {
   return {
@@ -54,7 +55,9 @@ describe("threadTitle", () => {
       }),
     ).toBe("First line");
     const long = "x".repeat(200);
-    expect(threadTitle({ liveTitle: long, fallback: "Claude" }).endsWith("...")).toBe(true);
+    expect(
+      threadTitle({ liveTitle: long, fallback: "Claude" }).endsWith("..."),
+    ).toBe(true);
   });
 });
 
@@ -89,5 +92,20 @@ describe("filterThreads", () => {
 
   it("returns every group for a blank query", () => {
     expect(filterThreads(groups, "  ", (entry) => entry.agent)).toHaveLength(1);
+  });
+});
+
+describe("threadStatusPriority", () => {
+  it("puts work that needs the user before work that is progressing", () => {
+    const waiting = threadStatusPriority({ status: "waiting", unread: 0 });
+    const failed = threadStatusPriority({ status: "error", unread: 0 });
+    const working = threadStatusPriority({ status: "working", unread: 0 });
+    const done = threadStatusPriority({ status: "idle", unread: 2 });
+    const idle = threadStatusPriority({ status: "idle", unread: 0 });
+    expect(waiting).toBeLessThan(failed);
+    expect(failed).toBeLessThan(working);
+    expect(working).toBeLessThan(done);
+    expect(done).toBeLessThan(idle);
+    expect(threadStatusPriority(undefined)).toBe(idle);
   });
 });

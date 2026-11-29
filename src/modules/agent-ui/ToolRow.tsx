@@ -6,8 +6,8 @@ import {
   Delete02Icon,
   FolderTransferIcon,
   GlobeIcon,
-  Loading03Icon,
   LinkSquare02Icon,
+  Loading03Icon,
   MinusSignIcon,
   PencilEdit02Icon,
   RefreshIcon,
@@ -21,13 +21,13 @@ import {
 import { HugeiconsIcon } from "@hugeicons/react";
 import type { ReactNode } from "react";
 import { useState } from "react";
-import { cn } from "@/lib/utils";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { cn } from "@/lib/utils";
 import {
   EXTERNAL_EDITORS,
   openInExternalEditor,
@@ -134,38 +134,35 @@ export function AgentToolRow({
   const icon = KIND_ICONS[kind] ?? Wrench01Icon;
 
   return (
-    <div className="group/tool rounded-md border border-transparent transition-colors hover:border-border/40 hover:bg-foreground/[0.02]">
-      <div className="flex items-start gap-2 px-2 py-1.5">
+    <div className="group/tool rounded-md px-2 py-1 transition-colors hover:bg-foreground/[0.03]">
+      <div className="flex items-start gap-2.5">
         <button
           type="button"
           onClick={expandable ? () => setOpen((value) => !value) : undefined}
           aria-expanded={expandable ? open : undefined}
           className={cn(
-            "flex min-w-0 flex-1 items-start gap-2 text-left",
+            "flex min-w-0 flex-1 items-start gap-2.5 py-0.5 text-left",
             expandable ? "cursor-pointer" : "cursor-default",
           )}
         >
           <span
             className={cn(
-              "mt-px grid size-5 shrink-0 place-items-center rounded border bg-background transition-colors",
+              "mt-0.5 grid size-4 shrink-0 place-items-center",
               status === "error"
-                ? "border-destructive/30 text-destructive"
-                : cn(
-                    "border-border/60",
-                    KIND_TONES[kind] ?? "text-muted-foreground",
-                  ),
+                ? "text-destructive"
+                : (KIND_TONES[kind] ?? "text-muted-foreground"),
             )}
           >
-            <HugeiconsIcon icon={icon} size={11} strokeWidth={1.8} />
+            <HugeiconsIcon icon={icon} size={13} strokeWidth={1.8} />
           </span>
           <span className="min-w-0 flex-1">
-            <span className="flex min-w-0 items-center gap-1.5">
-              <span className="min-w-0 truncate text-[12px] font-medium text-foreground/90">
+            <span className="flex min-w-0 items-center gap-2">
+              <span className="min-w-0 truncate text-[13px] font-medium text-foreground/90">
                 {title}
               </span>
               {meta ? (
                 <span
-                  className="min-w-0 max-w-[50%] shrink truncate font-mono text-[11px] text-muted-foreground"
+                  className="min-w-0 max-w-[50%] shrink truncate font-mono text-[11.5px] text-muted-foreground"
                   title={meta}
                 >
                   {meta}
@@ -174,7 +171,7 @@ export function AgentToolRow({
             </span>
             {subtitle ? (
               <span
-                className="mt-0.5 block truncate font-mono text-[11px] text-muted-foreground"
+                className="mt-0.5 block truncate font-mono text-[11.5px] text-muted-foreground"
                 title={subtitle}
               >
                 {subtitle}
@@ -191,7 +188,11 @@ export function AgentToolRow({
               aria-label="Open in editor"
               className="mt-px shrink-0 rounded p-1 text-muted-foreground/60 opacity-0 transition-opacity hover:bg-foreground/[0.06] hover:text-foreground focus-visible:opacity-100 group-hover/tool:opacity-100"
             >
-              <HugeiconsIcon icon={SourceCodeIcon} size={12} strokeWidth={1.8} />
+              <HugeiconsIcon
+                icon={SourceCodeIcon}
+                size={12}
+                strokeWidth={1.8}
+              />
             </button>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
@@ -247,7 +248,7 @@ export function AgentToolRow({
         )}
       </div>
       {open && expandable ? (
-        <div className="mr-2 mb-2 ml-7 overflow-hidden rounded-md border border-border/50 bg-background/60">
+        <div className="mt-1.5 mr-1 mb-1.5 ml-[26px] overflow-hidden rounded-lg border border-border/50 bg-background/60 text-[12px]">
           {detail}
         </div>
       ) : null}

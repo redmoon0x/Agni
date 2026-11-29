@@ -337,7 +337,7 @@ describe("reduceAcpUpdate ancillary state", () => {
       }),
     );
     expect(state.commands).toEqual([
-      { name: "init", description: "bootstrap" },
+      { name: "init", description: "bootstrap", source: "agent" },
     ]);
   });
 
@@ -350,7 +350,7 @@ describe("reduceAcpUpdate ancillary state", () => {
       }),
     );
     expect(state.commands).toEqual([
-      { name: "web", description: "search", inputHint: "query" },
+      { name: "web", description: "search", inputHint: "query", source: "agent" },
     ]);
   });
 
@@ -624,11 +624,15 @@ describe("resetAcpConversation", () => {
         content: { type: "text", text: "hi" },
       }),
     );
-    state = { ...state, sessionId: "sess-1", commands: [{ name: "x" }] };
+    state = {
+      ...state,
+      sessionId: "sess-1",
+      commands: [{ name: "x", source: "agent" }],
+    };
     const reset = resetAcpConversation(state);
     expect(reset.messages).toHaveLength(0);
     expect(reset.sessionId).toBe("sess-1");
-    expect(reset.commands).toEqual([{ name: "x" }]);
+    expect(reset.commands).toEqual([{ name: "x", source: "agent" }]);
   });
 });
 
@@ -997,7 +1001,9 @@ describe("capability and config parsing", () => {
   it("parses available commands from session setup responses", () => {
     expect(
       parseCommands([{ name: "compact", description: "Compact the session" }]),
-    ).toEqual([{ name: "compact", description: "Compact the session" }]);
+    ).toEqual([
+      { name: "compact", description: "Compact the session", source: "agent" },
+    ]);
     expect(parseCommands(null)).toEqual([]);
   });
 

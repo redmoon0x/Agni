@@ -40,10 +40,37 @@ describe("resolveCompatibleRuntimeMode", () => {
     });
   });
 
-  it("falls back and reports that it changed", () => {
-    expect(resolveCompatibleRuntimeMode("supervised", modes("auto"))).toEqual({
+  it("falls back only to an equal or stricter policy", () => {
+    expect(resolveCompatibleRuntimeMode("auto", modes("manual"))).toEqual({
+      mode: "manual",
+      changed: true,
+    });
+    expect(resolveCompatibleRuntimeMode("full-access", modes("auto"))).toEqual({
       mode: "auto",
       changed: true,
+    });
+    expect(resolveCompatibleRuntimeMode("supervised", modes("auto"))).toEqual({
+      mode: null,
+      changed: true,
+    });
+    expect(
+      resolveCompatibleRuntimeMode("accept-edits", modes("auto")),
+    ).toEqual({ mode: null, changed: true });
+  });
+
+  it("maps plan to a native plan mode or enforces it client-side", () => {
+    expect(resolveCompatibleRuntimeMode("plan", modes("plan"))).toEqual({
+      mode: "plan",
+      changed: false,
+    });
+    expect(resolveCompatibleRuntimeMode("plan", modes("read-only"))).toEqual({
+      mode: "read-only",
+      changed: false,
+    });
+    expect(resolveCompatibleRuntimeMode("plan", modes("auto"))).toEqual({
+      mode: null,
+      changed: false,
+      clientEnforced: true,
     });
   });
 
@@ -56,17 +83,18 @@ describe("resolveCompatibleRuntimeMode", () => {
 
 describe("runtimeModeForCurrent", () => {
   it("normalizes a current mode id to a policy", () => {
-    expect(runtimeModeForCurrent("plan", modes("plan"))).toBe("supervised");
+    expect(runtimeModeForCurrent("plan", modes("plan"))).toBe("plan");
     expect(runtimeModeForCurrent("yolo", modes("yolo"))).toBe("auto");
     expect(runtimeModeForCurrent(null, modes("auto"))).toBeNull();
     expect(runtimeModeForCurrent("other", modes("auto"))).toBeNull();
   });
 
-  it("has four distinct policies", () => {
+  it("has five distinct policies", () => {
     expect(AGNI_RUNTIME_MODES.map((mode) => mode.id)).toEqual([
       "supervised",
       "accept-edits",
       "auto",
+      "plan",
       "full-access",
     ]);
   });

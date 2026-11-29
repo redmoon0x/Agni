@@ -180,7 +180,10 @@ fn parse_probe_output(stdout: &str) -> BTreeSet<&'static str> {
 }
 
 fn all_programs() -> BTreeSet<&'static str> {
-    probe_agents().into_iter().map(|(_, program)| program).collect()
+    probe_agents()
+        .into_iter()
+        .map(|(_, program)| program)
+        .collect()
 }
 
 /// WSL has its own PATH, so the probe runs one shell inside the distro. Any

@@ -5,13 +5,18 @@ import type { WorkspaceEnv } from "@/modules/workspace";
 
 /** One open agent session, persisted so the panel survives an app restart. */
 export type AgentSessionRecord = {
-  /** Stable tab key (agent + cwd + workspace + profile + model). */
+  /** Stable tab key (agent + cwd + workspace + profile + model + variant). */
   key: string;
   agent: AgentId;
   profileId: string | null;
   cwd: string | null;
   workspace: WorkspaceEnv;
   initialModel: string | null;
+  /** Sibling-thread discriminator, so restored keys stay distinct. */
+  variant: string | null;
+  spawnDepth: number;
+  /** The turn was still running when the app last persisted this tab. */
+  inFlight: boolean;
 };
 
 export type AgentSessionsPref = {
@@ -69,7 +74,28 @@ function parseRecord(value: unknown): AgentSessionRecord | null {
     typeof value.initialModel === "string" && value.initialModel.length <= 200
       ? value.initialModel
       : null;
-  return { key: value.key, agent, profileId, cwd, workspace, initialModel };
+  const variant =
+    typeof value.variant === "string" && value.variant.length <= 64
+      ? value.variant
+      : null;
+  const spawnDepth =
+    typeof value.spawnDepth === "number" &&
+    Number.isInteger(value.spawnDepth) &&
+    value.spawnDepth >= 0 &&
+    value.spawnDepth <= 8
+      ? value.spawnDepth
+      : 0;
+  return {
+    key: value.key,
+    agent,
+    profileId,
+    cwd,
+    workspace,
+    initialModel,
+    variant,
+    spawnDepth,
+    inFlight: value.inFlight === true,
+  };
 }
 
 /** Decode the persisted session list; anything malformed is dropped. */
