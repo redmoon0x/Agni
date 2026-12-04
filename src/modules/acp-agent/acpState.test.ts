@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  acpModeState,
   appendUserPrompt,
   groupConfigValuesByProvider,
   groupModelsByProvider,
@@ -9,15 +10,15 @@ import {
   parseCommands,
   parseConfigOptions,
   parseEndTurnUsage,
-  parseModeState,
   parseModelState,
+  parseModeState,
   parseSessionListPage,
   reconcileAcpUserMessage,
   reduceAcpMessage,
   reduceAcpUpdate,
   resetAcpConversation,
 } from "@/modules/acp-agent/acpState";
-import { INITIAL_ACP_STATE, type AcpState } from "@/modules/acp-agent/types";
+import { type AcpState, INITIAL_ACP_STATE } from "@/modules/acp-agent/types";
 
 function chunk(sessionUpdate: string, update: Record<string, unknown>) {
   return { sessionId: "s1", update: { sessionUpdate, ...update } };
@@ -241,7 +242,9 @@ describe("reduceAcpUpdate tool calls", () => {
     let state = update(
       chunk("tool_call_update", {
         toolCallId: "c6",
-        content: [{ type: "content", content: { type: "text", text: "first" } }],
+        content: [
+          { type: "content", content: { type: "text", text: "first" } },
+        ],
       }),
     );
     // A chunk appends to whatever content is current.
@@ -258,7 +261,9 @@ describe("reduceAcpUpdate tool calls", () => {
       state,
       chunk("tool_call_update", {
         toolCallId: "c6",
-        content: [{ type: "content", content: { type: "text", text: "reset" } }],
+        content: [
+          { type: "content", content: { type: "text", text: "reset" } },
+        ],
       }),
     );
     expect(state.tools[0].content).toEqual([
@@ -295,9 +300,7 @@ describe("reduceAcpUpdate tool calls", () => {
   });
 
   it("tracks requires_action as a distinct lifecycle state", () => {
-    const state = update(
-      chunk("state_update", { state: "requires_action" }),
-    );
+    const state = update(chunk("state_update", { state: "requires_action" }));
     expect(state.sessionState).toBe("requires_action");
     expect(state.isStreaming).toBe(true);
   });
@@ -350,7 +353,12 @@ describe("reduceAcpUpdate ancillary state", () => {
       }),
     );
     expect(state.commands).toEqual([
-      { name: "web", description: "search", inputHint: "query", source: "agent" },
+      {
+        name: "web",
+        description: "search",
+        inputHint: "query",
+        source: "agent",
+      },
     ]);
   });
 
@@ -499,7 +507,10 @@ describe("reduceAcpUpdate ancillary state", () => {
     );
     state = reduceAcpUpdate(
       state,
-      chunk("terminal_update", { terminalId: "t", output: { data: btoa("new") } }),
+      chunk("terminal_update", {
+        terminalId: "t",
+        output: { data: btoa("new") },
+      }),
     );
     expect(state.terminals.t.output).toBe("new");
   });
@@ -904,22 +915,111 @@ describe("capability and config parsing", () => {
         category: "thought_level",
         type: "select",
         currentValue: "default",
-        options: [{ group: "levels", name: "Levels", options: [{ value: "default", name: "Default" }] }],
+        options: [
+          {
+            group: "levels",
+            name: "Levels",
+            options: [{ value: "default", name: "Default" }],
+          },
+        ],
       },
     ]);
     expect(options).toHaveLength(2);
     expect(options[0].id).toBe("model");
     expect(options[0].options).toEqual([
-      { value: "m1", name: "Model 1", description: "fast", groupId: "recommended", groupName: "Recommended" },
+      {
+        value: "m1",
+        name: "Model 1",
+        description: "fast",
+        groupId: "recommended",
+        groupName: "Recommended",
+      },
       { value: "m2", name: "Model 2", groupId: "other", groupName: "Other" },
     ]);
     expect(options[1].id).toBe("effort");
     expect(options[1].options).toEqual([
-      { value: "default", name: "Default", groupId: "levels", groupName: "Levels" },
+      {
+        value: "default",
+        name: "Default",
+        groupId: "levels",
+        groupName: "Levels",
+      },
     ]);
     const groups = groupConfigValuesByProvider(options[0].options);
     expect(groups).toHaveLength(2);
     expect(groups[0].name).toBe("Recommended");
+  });
+
+  it("derives permission modes from a v2 mode config option", () => {
+    const configOptions = parseConfigOptions([
+      {
+        configId: "mode",
+        name: "Mode",
+        category: "mode",
+        type: "select",
+        currentValue: "plan",
+        options: [
+          { value: "default", name: "Manual" },
+          { value: "plan", name: "Plan", description: "Research only" },
+        ],
+      },
+    ]);
+    expect(acpModeState({ modeState: null, configOptions })).toEqual({
+      currentModeId: "plan",
+      availableModes: [
+        { id: "default", name: "Manual" },
+        { id: "plan", name: "Plan", description: "Research only" },
+      ],
+    });
+    // An explicit `SessionModeState` wins over the config option.
+    expect(
+      acpModeState({
+        modeState: {
+          currentModeId: "ask",
+          availableModes: [{ id: "ask", name: "Ask" }],
+        },
+        configOptions,
+      })?.currentModeId,
+    ).toBe("ask");
+    expect(acpModeState({ modeState: null, configOptions: [] })).toBeNull();
+  });
+
+  it("tracks the current mode when a mode config option updates", () => {
+    const before = {
+      ...INITIAL_ACP_STATE,
+      configOptions: parseConfigOptions([
+        {
+          configId: "mode",
+          name: "Mode",
+          category: "mode",
+          type: "select",
+          currentValue: "default",
+          options: [
+            { value: "default", name: "Manual" },
+            { value: "plan", name: "Plan" },
+          ],
+        },
+      ]),
+    };
+    const next = reduceAcpUpdate(
+      before,
+      chunk("config_option_update", {
+        configOptions: [
+          {
+            configId: "mode",
+            name: "Mode",
+            category: "mode",
+            type: "select",
+            currentValue: "plan",
+            options: [
+              { value: "default", name: "Manual" },
+              { value: "plan", name: "Plan" },
+            ],
+          },
+        ],
+      }),
+    );
+    expect(next.currentMode).toBe("plan");
   });
 
   it("infers provider groups for flat provider/model config options", () => {
@@ -937,8 +1037,18 @@ describe("capability and config parsing", () => {
       },
     ]);
     expect(options[0].options).toEqual([
-      { value: "anthropic/claude", name: "anthropic/Claude", groupId: "anthropic", groupName: "anthropic" },
-      { value: "openrouter/sonnet", name: "openrouter/Sonnet", groupId: "openrouter", groupName: "openrouter" },
+      {
+        value: "anthropic/claude",
+        name: "anthropic/Claude",
+        groupId: "anthropic",
+        groupName: "anthropic",
+      },
+      {
+        value: "openrouter/sonnet",
+        name: "openrouter/Sonnet",
+        groupId: "openrouter",
+        groupName: "openrouter",
+      },
     ]);
     const groups = groupConfigValuesByProvider(options[0].options);
     expect(groups.map((g) => g.name)).toEqual(["anthropic", "openrouter"]);
@@ -1020,7 +1130,10 @@ describe("capability and config parsing", () => {
           "opencode/retry": {
             attempt: 2,
             nextRetryAt: "2026-10-02T12:00:05.000Z",
-            error: { type: "provider.rate-limit", message: "Rate limit exceeded" },
+            error: {
+              type: "provider.rate-limit",
+              message: "Rate limit exceeded",
+            },
           },
         },
       }),
@@ -1066,7 +1179,9 @@ describe("capability and config parsing", () => {
         previous,
       ),
     ).toEqual({ used: 1540, size: 200_000, cost: null });
-    expect(parseEndTurnUsage({ inputTokens: 5, outputTokens: 5 }, previous)).toEqual({
+    expect(
+      parseEndTurnUsage({ inputTokens: 5, outputTokens: 5 }, previous),
+    ).toEqual({
       used: 10,
       size: 200_000,
       cost: null,

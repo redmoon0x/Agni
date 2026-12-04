@@ -38,6 +38,9 @@ type Props = {
   activeTabId: number | null;
   onActivateTab: (id: number) => void;
   onCloseTab: (id: number) => void;
+  /** Stable keys of the threads shown beside the active one. */
+  tiledKeys: readonly string[];
+  onToggleTile: (key: string) => void;
   /** Reveals the agent panel and opens its harness picker. */
   onNewSession: () => void;
   /** Opens a sibling thread rooted in a new worktree. */
@@ -65,6 +68,8 @@ export function ThreadsSidebar({
   onActivateTab,
   onSelectProject,
   onCloseTab,
+  tiledKeys,
+  onToggleTile,
   onNewSession,
   onNewThreadAtPath,
   onResumeSession,
@@ -139,7 +144,7 @@ export function ThreadsSidebar({
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-card">
+    <div className="panda-threads flex h-full min-h-0 flex-col bg-card">
       <div className="flex h-10 shrink-0 items-center gap-2 border-b border-border/60 px-2.5">
         <span className="grid size-6 place-items-center rounded-md border border-border/50 bg-background/60 text-foreground/80">
           <HugeiconsIcon icon={Chat01Icon} size={13} strokeWidth={1.8} />
@@ -287,6 +292,8 @@ export function ThreadsSidebar({
                         title={titleOf(tab)}
                         onActivate={() => onActivateTab(tab.id)}
                         onClose={() => onCloseTab(tab.id)}
+                        tiled={tiledKeys.includes(tab.key)}
+                        onToggleTile={() => onToggleTile(tab.key)}
                         onNewThreadAtPath={onNewThreadAtPath}
                       />
                     ))}

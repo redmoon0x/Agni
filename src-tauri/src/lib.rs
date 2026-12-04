@@ -1,7 +1,9 @@
 pub mod modules;
 
 use modules::{
-    acp, acp_registry, acp_terminal, agent, bridge, format, fs, git, github, harness_history, http,
+    acp, acp_registry, acp_terminal, agent, agent_updates, agent_versions, bridge, claude_usage, format,
+    fs, git, github,
+    harness_history, http,
     memory, pets, pi, pick_folder, preview, profile_lock, profile_probe, profile_storage, pty,
     secrets, shell, usage, workspace,
 };
@@ -249,6 +251,10 @@ pub fn run() {
             secrets::secret_delete,
             secrets::secret_has,
             secrets::secret_get,
+            claude_usage::claude_usage,
+            agent_updates::agent_updates_check,
+            agent_versions::agent_versions,
+            secrets::env_var_present,
             profile_lock::profile_acquire,
             profile_lock::profile_release,
             profile_lock::profile_locks,

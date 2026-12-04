@@ -3,6 +3,7 @@ import {
   orderKnownAgents,
   PANEL_AGENTS,
 } from "@/modules/agent-panel/lib/installedAgents";
+import { usePreferencesStore } from "@/modules/settings/preferences";
 
 describe("orderKnownAgents", () => {
   it("keeps only installed agents", () => {
@@ -19,8 +20,30 @@ describe("orderKnownAgents", () => {
   });
 
   it("drops ids Agni no longer ships", () => {
-    expect(orderKnownAgents(["kilo", "cursor"])).toEqual(["kilo"]);
+    expect(orderKnownAgents(["kilo", "retired-agent"])).toEqual(["kilo"]);
     expect(orderKnownAgents([])).toEqual([]);
+  });
+
+  it("does not repeat an agent present in both the panel and the registry", () => {
+    const before = usePreferencesStore.getState().installedAcpAgents;
+    usePreferencesStore.setState({
+      installedAcpAgents: [
+        {
+          id: "cline",
+          label: "Cline",
+          version: "1.0.0",
+          program: "cline",
+          args: ["--acp"],
+          env: [],
+          managed: true,
+        },
+      ],
+    });
+    try {
+      expect(orderKnownAgents(["cline"])).toEqual(["cline"]);
+    } finally {
+      usePreferencesStore.setState({ installedAcpAgents: before });
+    }
   });
 
   it("offers every agent when nothing is detected", () => {
@@ -32,6 +55,12 @@ describe("orderKnownAgents", () => {
       "claude",
       "hermes",
       "omp",
+      "cline",
+      "cursor",
+      "devin",
+      "github-copilot",
+      "deepseek",
+      "grok",
     ]);
   });
 });

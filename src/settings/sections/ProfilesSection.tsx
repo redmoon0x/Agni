@@ -3,6 +3,7 @@ import { HugeiconsIcon } from "@hugeicons/react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   type ReactNode,
+  useCallback,
   useEffect,
   useMemo,
   useReducer,
@@ -12,6 +13,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
 import { pickFile, pickFolder } from "@/lib/native";
 import { acpAgent, isAcpAgentId } from "@/modules/acp-agent/lib/agent";
 import { terminalAuthCommandForProgram } from "@/modules/acp-agent/terminalAuth";
@@ -41,6 +43,11 @@ import {
   isProfileBusy,
   remoteProfileLocks,
 } from "@/modules/agent-panel/lib/profileLock";
+import { isHeld } from "@/modules/agent-panel/lib/accountLimit";
+import {
+  type AccountUsage,
+  fetchClaudeUsage,
+} from "@/modules/agent-panel/lib/accountUsage";
 import { ensureProfileStorage } from "@/modules/agent-panel/lib/profileStorage";
 import {
   loginAgentProfile,
@@ -50,11 +57,15 @@ import {
 } from "@/modules/agent-panel/lib/verifyProfile";
 import { usePreferencesStore } from "@/modules/settings/preferences";
 import {
+  setAccountHold,
+  setAccountPool,
+  setAccountUsage,
   setAgentDefaultProfile,
   setAgentProfiles,
 } from "@/modules/settings/store";
 import { runInDockTerminal } from "@/modules/terminal-dock/lib/dockBridge";
 import { SectionHeader } from "../components/SectionHeader";
+import { ProviderKeysSection } from "./ProviderKeysSection";
 
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
@@ -77,10 +88,217 @@ function blankProfile(agent: string): AgentProfile {
   };
 }
 
+const CLAUDE_USAGE_TTL = 60_000;
+const claudeUsageCache = new Map<
+  string,
+  { checkedAt: number; value: AccountUsage }
+>();
+
+function usageStatus(value: AccountUsage | undefined): string {
+  if (!value) return "Not checked";
+  switch (value.status) {
+    case "ready":
+      return "Usage";
+    case "signedOut":
+      return "Sign in";
+    case "expired":
+      return "Expired";
+    case "rateLimited":
+      return "Rate limited";
+    case "unavailable":
+      return "Not available";
+    default:
+      return "Error";
+  }
+}
+
+function usageBarTone(percent: number): string {
+  if (percent >= 100) return "bg-destructive";
+  if (percent >= 70) return "bg-amber-500";
+  return "bg-primary/50";
+}
+
+function resetTime(value: string | null): string {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  const sameDay = date.toDateString() === new Date().toDateString();
+  return sameDay
+    ? date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+    : date.toLocaleString([], {
+        weekday: "short",
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+}
+
+/** Claude Code's own 5-hour and weekly windows, per account. */
+function ClaudeUsageSection({ profiles }: { profiles: AgentProfile[] }) {
+  const claudeProfiles = useMemo(
+    () =>
+      profiles.filter(
+        (profile) => profile.enabled && profile.agent === "claude",
+      ),
+    [profiles],
+  );
+  const [usage, setUsage] = useState<Record<string, AccountUsage>>({});
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [loading, setLoading] = useState<Record<string, boolean>>({});
+
+  const refresh = useCallback(
+    async (id: string, profile: AgentProfile | null) => {
+      setLoading((current) => ({ ...current, [id]: true }));
+      try {
+        const value = await fetchClaudeUsage(profile);
+        claudeUsageCache.set(id, { checkedAt: Date.now(), value });
+        setUsage((current) => ({ ...current, [id]: value }));
+        if (profile) void setAccountUsage(profile.id, value);
+        setErrors((current) => {
+          const next = { ...current };
+          delete next[id];
+          return next;
+        });
+      } catch (error) {
+        setErrors((current) => ({
+          ...current,
+          [id]: error instanceof Error ? error.message : String(error),
+        }));
+      } finally {
+        setLoading((current) => ({ ...current, [id]: false }));
+      }
+    },
+    [],
+  );
+
+  useEffect(() => {
+    for (const profile of claudeProfiles) {
+      const cached = claudeUsageCache.get(profile.id);
+      if (cached && Date.now() - cached.checkedAt < CLAUDE_USAGE_TTL) {
+        setUsage((current) => ({ ...current, [profile.id]: cached.value }));
+        continue;
+      }
+      void refresh(profile.id, profile);
+    }
+  }, [claudeProfiles, refresh]);
+
+  if (claudeProfiles.length === 0) return null;
+
+  const cards: { id: string; label: string; profile: AgentProfile | null }[] = [
+    { id: "__claude_default__", label: "Default setup", profile: null },
+    ...claudeProfiles.map((profile) => ({
+      id: profile.id,
+      label: profile.label,
+      profile,
+    })),
+  ];
+
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex items-center justify-between gap-2">
+        <div>
+          <p className="text-[12px] font-medium">Claude Code usage</p>
+          <p className="text-[10px] text-muted-foreground">
+            The account's own 5-hour and weekly windows. Read-only, never a
+            token estimate.
+          </p>
+        </div>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="h-7 shrink-0 text-[10.5px]"
+          onClick={() => {
+            for (const card of cards) {
+              void refresh(card.id, card.profile);
+            }
+          }}
+        >
+          Refresh
+        </Button>
+      </div>
+      <div className="grid gap-2">
+        {cards.map(({ id, label, profile }) => {
+          const value = usage[id];
+          const error = errors[id];
+          const busy = loading[id] === true;
+          return (
+            <div
+              key={id}
+              className="rounded-lg border border-border/60 bg-card/40 p-3"
+            >
+              <div className="flex flex-wrap items-center gap-2">
+                <AgentIcon agent="claude" size={15} />
+                <span className="text-[12px] font-medium">{label}</span>
+                {value?.plan ? (
+                  <span className="rounded bg-foreground/[0.05] px-1 py-0.5 text-[9px] uppercase tracking-wide text-muted-foreground">
+                    {value.plan}
+                  </span>
+                ) : null}
+                <span className="ml-auto text-[10px] text-muted-foreground">
+                  {busy ? "Checking..." : usageStatus(value)}
+                </span>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-6 shrink-0 px-1.5 text-[10px]"
+                  disabled={busy}
+                  onClick={() => void refresh(id, profile)}
+                >
+                  Check
+                </Button>
+              </div>
+              {error ? (
+                <p className="mt-1 text-[10px] text-destructive">{error}</p>
+              ) : null}
+              {value && value.status === "ready" ? (
+                <div className="mt-2 space-y-1.5">
+                  {value.windows.map((window) => (
+                    <div key={window.label}>
+                      <div className="flex items-baseline gap-2 text-[10.5px]">
+                        <span className="font-medium">{window.label}</span>
+                        <span className="ml-auto tabular-nums">
+                          {Math.round(window.usedPercent)}%
+                        </span>
+                        {window.resetsAt ? (
+                          <span className="text-muted-foreground">
+                            resets {resetTime(window.resetsAt)}
+                          </span>
+                        ) : null}
+                      </div>
+                      <div className="mt-0.5 h-1.5 overflow-hidden rounded-full bg-foreground/[0.08]">
+                        <div
+                          className={
+                            "h-full rounded-full " +
+                            usageBarTone(window.usedPercent)
+                          }
+                          style={{
+                            width: `${Math.max(0, Math.min(100, window.usedPercent))}%`,
+                          }}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : value ? (
+                <p className="mt-1 text-[10px] text-muted-foreground">
+                  {value.message}
+                </p>
+              ) : null}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 export function ProfilesSection() {
   const profiles = usePreferencesStore((state) => state.agentProfiles);
   const defaults = usePreferencesStore((state) => state.agentDefaultProfile);
   const installed = usePreferencesStore((state) => state.installedAcpAgents);
+  const accountPool = usePreferencesStore((state) => state.accountPool);
+  const accountHolds = usePreferencesStore((state) => state.accountHolds);
   const [, refresh] = useReducer((value: number) => value + 1, 0);
   const [draft, setDraft] = useState<AgentProfile | null>(null);
   const [secretDrafts, setSecretDrafts] = useState<Record<string, string>>({});
@@ -144,6 +362,18 @@ export function ProfilesSection() {
       cancelled = true;
     };
   }, [draft?.agent, draft?.id, draft?.managedPaths]);
+
+  const poolAgents = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const profile of profiles) {
+      if (profile.enabled) {
+        counts.set(profile.agent, (counts.get(profile.agent) ?? 0) + 1);
+      }
+    }
+    return [...counts.entries()]
+      .filter(([, count]) => count > 1)
+      .map(([agent]) => ({ agent, label: agentLabel(agent, installed) }));
+  }, [profiles, installed]);
 
   const agents = useMemo(() => {
     const map = new Map<string, string>();
@@ -600,7 +830,7 @@ export function ProfilesSection() {
       <div className="flex items-start justify-between gap-4">
         <SectionHeader
           title="Providers"
-          description="One profile per account. Each profile isolates a harness with its own config directory and environment."
+          description="API keys for a harness, plus one profile per account. Each profile isolates a harness with its own config directory and environment."
         />
         <Button
           type="button"
@@ -619,6 +849,22 @@ export function ProfilesSection() {
           {error}
         </div>
       ) : null}
+
+      <ProviderKeysSection
+        canSignIn={(agent) =>
+          profiles.some((profile) => profile.enabled && profile.agent === agent)
+        }
+        onSignIn={(agent) => {
+          const profile = defaultProfileFor(profiles, agent, defaults);
+          if (!profile) {
+            toast.info(
+              `Add a ${agentLabel(agent, installed)} profile below to sign in.`,
+            );
+            return;
+          }
+          void signIn(profile);
+        }}
+      />
 
       {authChoice ? (
         <div className="rounded-lg border border-border/70 bg-card/50 p-3">
@@ -665,6 +911,35 @@ export function ProfilesSection() {
         </div>
       ) : null}
 
+      <p className="text-[12px] font-medium">Accounts</p>
+
+      <ClaudeUsageSection profiles={profiles} />
+
+      {poolAgents.length > 0 ? (
+        <div className="space-y-1.5">
+          {poolAgents.map(({ agent, label }) => (
+            <div
+              key={agent}
+              className="flex items-center justify-between gap-3 rounded-md border border-border/50 bg-card/40 px-3 py-2"
+            >
+              <div className="min-w-0">
+                <p className="text-[11.5px] font-medium">
+                  Pool {label} accounts
+                </p>
+                <p className="text-[10px] leading-relaxed text-muted-foreground">
+                  New threads skip an account held at its limit. A held account
+                  can be continued on another account from the thread.
+                </p>
+              </div>
+              <Switch
+                checked={accountPool[agent] === true}
+                onCheckedChange={(value) => void setAccountPool(agent, value)}
+              />
+            </div>
+          ))}
+        </div>
+      ) : null}
+
       {profiles.length === 0 ? (
         <div className="rounded-lg border border-dashed border-border/70 px-4 py-8 text-center text-[12px] text-muted-foreground">
           No profiles yet. Add one to run two accounts of the same harness.
@@ -679,6 +954,7 @@ export function ProfilesSection() {
             )
             .map((profile) => {
               const busy = busyFor(profile.id);
+              const hold = accountHolds[profile.id];
               const isDefault = defaults[profile.agent] === profile.id;
               const hint = profileIsolationHint(profile.agent);
               const custom = profileCustomLaunch(profile);
@@ -709,6 +985,22 @@ export function ProfilesSection() {
                       {!profile.enabled ? <Badge>Disabled</Badge> : null}
                       {profile.managedPaths ? <Badge>Agni folder</Badge> : null}
                       {busy ? <Badge tone="primary">live</Badge> : null}
+                      {hold && isHeld(hold) ? (
+                        <>
+                          <Badge tone="warning">
+                            Held until {holdLabel(hold.until)}
+                          </Badge>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void setAccountHold(profile.id, null)
+                            }
+                            className="text-[9px] text-muted-foreground underline decoration-border underline-offset-2 hover:text-foreground"
+                          >
+                            Clear
+                          </button>
+                        </>
+                      ) : null}
                     </div>
                     <p className="mt-0.5 truncate text-[10px] text-muted-foreground">
                       {dirs.length > 0
@@ -1178,19 +1470,34 @@ function Badge({
   tone = "muted",
 }: {
   children: ReactNode;
-  tone?: "muted" | "primary";
+  tone?: "muted" | "primary" | "warning";
 }) {
   return (
     <span
       className={
         tone === "primary"
           ? "rounded-sm bg-primary/15 px-1 py-0.5 text-[9px] text-primary uppercase"
-          : "rounded-sm bg-foreground/[0.07] px-1 py-0.5 text-[9px] text-muted-foreground uppercase"
+          : tone === "warning"
+            ? "rounded-sm bg-amber-500/15 px-1 py-0.5 text-[9px] text-amber-600 uppercase dark:text-amber-400"
+            : "rounded-sm bg-foreground/[0.07] px-1 py-0.5 text-[9px] text-muted-foreground uppercase"
       }
     >
       {children}
     </span>
   );
+}
+
+function holdLabel(until: number): string {
+  const date = new Date(until);
+  const sameDay = date.toDateString() === new Date().toDateString();
+  return sameDay
+    ? date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+    : date.toLocaleString([], {
+        month: "short",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+      });
 }
 
 function agentLabel(

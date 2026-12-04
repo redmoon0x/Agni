@@ -97,8 +97,13 @@ export function orderKnownAgents(ids: readonly string[]): AgentId[] {
       label: agent.label,
     })),
   ];
+  const seen = new Set<string>();
   return known
-    .filter((agent) => found.has(agent.id))
+    .filter((agent) => {
+      if (!found.has(agent.id) || seen.has(agent.id)) return false;
+      seen.add(agent.id);
+      return true;
+    })
     .map((agent) => agent.id);
 }
 

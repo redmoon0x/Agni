@@ -1,4 +1,5 @@
 import {
+  acpModeState,
   mergeConfigOptions,
   parseAgentCapabilities,
   parseAgentInfo,
@@ -6,8 +7,8 @@ import {
   parseCommands,
   parseConfigOptions,
   parseEndTurnUsage,
-  parseModeState,
   parseModelState,
+  parseModeState,
   reconcileAcpUserMessage,
   reduceAcpMessage,
 } from "@/modules/acp-agent/acpState";
@@ -216,13 +217,18 @@ function reduceAcpSetup(
   }
 
   if (frame.step === "session/new") {
-    const modeState = parseModeState(result?.modes);
+    const configOptions = parseConfigOptions(result?.configOptions);
+    const modeState = acpModeState({
+      modeState: parseModeState(result?.modes),
+      configOptions,
+    });
     return {
       ...state,
       connection: "ready",
       processError: null,
-      sessionId: typeof result?.sessionId === "string" ? result.sessionId : null,
-      configOptions: parseConfigOptions(result?.configOptions),
+      sessionId:
+        typeof result?.sessionId === "string" ? result.sessionId : null,
+      configOptions,
       commands: parseCommands(result?.availableCommands),
       modeState,
       currentMode: modeState?.currentModeId ?? null,
@@ -235,12 +241,24 @@ function reduceAcpSetup(
   }
 
   if (frame.step === "session/resume") {
-    const modeState =
-      result?.modes === undefined ? state.modeState : parseModeState(result.modes);
+    const configOptions = mergeConfigOptions(
+      state.configOptions,
+      result?.configOptions,
+    );
+    const modeState = acpModeState({
+      modeState:
+        result?.modes === undefined
+          ? state.modeState
+          : parseModeState(result.modes),
+      configOptions,
+    });
     return {
       ...state,
-      sessionId: typeof result?.sessionId === "string" ? result.sessionId : state.sessionId,
-      configOptions: mergeConfigOptions(state.configOptions, result?.configOptions),
+      sessionId:
+        typeof result?.sessionId === "string"
+          ? result.sessionId
+          : state.sessionId,
+      configOptions,
       commands: Array.isArray(result?.availableCommands)
         ? parseCommands(result.availableCommands)
         : state.commands,
@@ -258,11 +276,18 @@ function reduceAcpSetup(
   }
 
   if (frame.step === "session/load") {
-    const modeState = parseModeState(result?.modes);
+    const configOptions = parseConfigOptions(result?.configOptions);
+    const modeState = acpModeState({
+      modeState: parseModeState(result?.modes),
+      configOptions,
+    });
     return {
       ...state,
-      sessionId: typeof result?.sessionId === "string" ? result.sessionId : state.sessionId,
-      configOptions: parseConfigOptions(result?.configOptions),
+      sessionId:
+        typeof result?.sessionId === "string"
+          ? result.sessionId
+          : state.sessionId,
+      configOptions,
       commands: parseCommands(result?.availableCommands),
       modeState,
       currentMode: modeState?.currentModeId ?? null,
@@ -278,11 +303,18 @@ function reduceAcpSetup(
   }
 
   // session/fork
-  const modeState = parseModeState(result?.modes);
+  const configOptions = parseConfigOptions(result?.configOptions);
+  const modeState = acpModeState({
+    modeState: parseModeState(result?.modes),
+    configOptions,
+  });
   return {
     ...state,
-    sessionId: typeof result?.sessionId === "string" ? result.sessionId : state.sessionId,
-    configOptions: parseConfigOptions(result?.configOptions),
+    sessionId:
+      typeof result?.sessionId === "string"
+        ? result.sessionId
+        : state.sessionId,
+    configOptions,
     commands: parseCommands(result?.availableCommands),
     modeState,
     currentMode: modeState?.currentModeId ?? null,
@@ -302,13 +334,19 @@ function reduceAcpRequest(
     // A second request while one is pending queues behind it. Overwriting would
     // drop the first request's id, and the agent would wait on it forever.
     if (state.permission) {
-      return { ...state, pendingPermissions: [...state.pendingPermissions, frame.value] };
+      return {
+        ...state,
+        pendingPermissions: [...state.pendingPermissions, frame.value],
+      };
     }
     return { ...state, permission: frame.value };
   }
   if (frame.request === "elicitation") {
     if (state.elicitation) {
-      return { ...state, pendingElicitations: [...state.pendingElicitations, frame.value] };
+      return {
+        ...state,
+        pendingElicitations: [...state.pendingElicitations, frame.value],
+      };
     }
     return { ...state, elicitation: frame.value };
   }

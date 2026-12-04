@@ -3,6 +3,7 @@ import type {
   AcpLaunchSpec,
   AcpSessionConfig,
 } from "@/modules/acp-agent/types";
+import { providerLaunchEnv } from "@/modules/agent-panel/lib/providerCredentials";
 import {
   type AgentProfile,
   defaultProfileFor,
@@ -109,7 +110,10 @@ export function agentSessionConfig(input: {
     profileId: profile?.id ?? null,
     variant: input.variant ?? null,
     spawnDepth: input.spawnDepth ?? 0,
-    profileEnv: profile ? profileEnvWire(profile) : undefined,
+    profileEnv: providerLaunchEnv(
+      input.agent,
+      profile ? profileEnvWire(profile) : [],
+    ),
     profileArgs: profile ? profileExtraArgs(profile) : undefined,
     profileEnvError: managedProfileEnvError(profile),
   };

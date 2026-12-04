@@ -19,6 +19,7 @@ import {
   filterSessions,
   harnessFacets,
   relativeTime,
+  resumeSessionId,
   sessionSize,
 } from "@/modules/agent-panel/lib/history";
 import type { AgentId } from "@/modules/settings/store";
@@ -123,7 +124,11 @@ export function AgentHistoryPanel({
             <button
               type="button"
               onClick={() => {
-                onResume(transcript.harness, transcript.id, transcript.cwd);
+                onResume(
+                  transcript.harness,
+                  resumeSessionId(transcript.harness, transcript.id),
+                  transcript.cwd,
+                );
                 setTranscript(null);
                 onClose();
               }}

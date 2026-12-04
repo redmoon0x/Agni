@@ -1,7 +1,7 @@
 import { Copy01Icon, Tick02Icon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import type { ReactNode } from "react";
-import { useMemo, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Streamdown } from "streamdown";
 import { cn } from "@/lib/utils";
 import type { AttachedBlock } from "@/modules/agent-ui/lib/folderContext";
@@ -13,11 +13,14 @@ import {
 
 const markdownComponents = { code: InlineCode, pre: MarkdownCodeBlock };
 
+const REPLY_COLLAPSED_PX = 160;
+
 export function AgentUserMessage({
   text,
   attached,
   actions,
   children,
+  legacy = false,
 }: {
   text: string;
   /** Send-time context, folded so the bubble reads as what the user said. */
@@ -25,12 +28,20 @@ export function AgentUserMessage({
   /** Copy / edit, revealed on hover so the bubble stays quiet. */
   actions?: ReactNode;
   children?: ReactNode;
+  /** Pi keeps the pre-turn-card bubble and action layout. */
+  legacy?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const hasAttached = (attached?.length ?? 0) > 0;
   return (
     <div className="group flex justify-end pl-8">
-      <div className="max-w-[85%] rounded-2xl rounded-br-lg bg-foreground/[0.07] px-4 py-3 text-[15px] leading-[1.6] whitespace-pre-wrap select-text">
+      <div
+        className={
+          legacy
+            ? "max-w-[85%] rounded-2xl rounded-br-lg bg-foreground/[0.07] px-4 py-3 text-[15px] leading-[1.6] whitespace-pre-wrap select-text"
+            : "max-w-[85%] rounded-[16px] bg-foreground/[0.055] px-[18px] py-3.5 text-[15px] leading-[1.65] whitespace-pre-wrap select-text"
+        }
+      >
         {text}
         {hasAttached ? (
           <div className="mt-2.5 border-t border-border/40 pt-2">
@@ -77,14 +88,20 @@ export function AgentAssistantMessage({
   className,
   streaming = false,
   actions,
+  legacy = false,
 }: {
   text: string;
   children?: ReactNode;
   className?: string;
   streaming?: boolean;
   actions?: ReactNode;
+  /** Pi keeps the pre-turn-card bubble and action layout. */
+  legacy?: boolean;
 }) {
   const [copied, setCopied] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const [overflows, setOverflows] = useState(false);
+  const bodyRef = useRef<HTMLDivElement>(null);
   const split = streaming
     ? splitStreamingMarkdown(text)
     : { stable: "", tail: text };
@@ -104,6 +121,20 @@ export function AgentAssistantMessage({
     [split.stable],
   );
 
+  useLayoutEffect(() => {
+    if (legacy) return;
+    const el = bodyRef.current;
+    if (!el) return;
+    const measure = () => {
+      if (streaming || expanded) return;
+      setOverflows(el.scrollHeight > REPLY_COLLAPSED_PX + 8);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [legacy, streaming, expanded]);
+
   const copy = () => {
     if (!text) return;
     void navigator.clipboard?.writeText(text).then(() => {
@@ -112,9 +143,19 @@ export function AgentAssistantMessage({
     });
   };
 
+  const collapsed = !streaming && overflows && !expanded;
+
   return (
     <div className={cn("group/message relative min-w-0", className)}>
-      <div className="min-w-0 text-[15px] leading-[1.65] select-text [&>*:first-child]:mt-0 [&>*:last-child]:mb-0">
+      <div
+        ref={bodyRef}
+        style={
+          collapsed
+            ? { maxHeight: REPLY_COLLAPSED_PX, overflow: "hidden" }
+            : undefined
+        }
+        className="min-w-0 text-[15px] leading-[1.65] select-text [&>*:first-child]:mt-0 [&>*:last-child]:mb-0"
+      >
         {stableMarkdown}
         {split.tail ? (
           <Streamdown
@@ -127,24 +168,58 @@ export function AgentAssistantMessage({
         {children}
       </div>
       {text || actions ? (
-        <div className="absolute -top-2 right-1 flex items-center gap-1 opacity-0 transition-opacity group-hover/message:opacity-100 focus-within:opacity-100">
-          {actions}
-          {text ? (
-            <button
-              type="button"
-              onClick={copy}
-              title={copied ? "Copied" : "Copy message"}
-              aria-label={copied ? "Copied" : "Copy message"}
-              className="rounded-md border border-border/50 bg-popover/95 p-1.5 text-muted-foreground shadow-sm backdrop-blur transition-colors hover:text-foreground"
-            >
-              <HugeiconsIcon
-                icon={copied ? Tick02Icon : Copy01Icon}
-                size={12}
-                strokeWidth={1.8}
-              />
-            </button>
-          ) : null}
-        </div>
+        legacy ? (
+          <div className="absolute -top-2 right-1 flex items-center gap-1 opacity-0 transition-opacity group-hover/message:opacity-100 focus-within:opacity-100">
+            {actions}
+            {text ? (
+              <button
+                type="button"
+                onClick={copy}
+                title={copied ? "Copied" : "Copy message"}
+                aria-label={copied ? "Copied" : "Copy message"}
+                className="rounded-md border border-border/50 bg-popover/95 p-1.5 text-muted-foreground shadow-sm backdrop-blur transition-colors hover:text-foreground"
+              >
+                <HugeiconsIcon
+                  icon={copied ? Tick02Icon : Copy01Icon}
+                  size={12}
+                  strokeWidth={1.8}
+                />
+              </button>
+            ) : null}
+          </div>
+        ) : (
+          <div className="mt-1.5 flex min-h-8 items-center gap-2">
+            {!streaming && overflows ? (
+              <button
+                type="button"
+                onClick={() => setExpanded((value) => !value)}
+                aria-expanded={expanded}
+                className="rounded text-[12px] font-medium text-primary transition-colors hover:text-primary/80"
+              >
+                {expanded ? "Show less" : "Read more"}
+              </button>
+            ) : null}
+            <span className="flex-1" />
+            <div className="flex items-center gap-1 opacity-0 transition-opacity group-hover/message:opacity-100 focus-within:opacity-100">
+              {actions}
+              {text ? (
+                <button
+                  type="button"
+                  onClick={copy}
+                  title={copied ? "Copied" : "Copy message"}
+                  aria-label={copied ? "Copied" : "Copy message"}
+                  className="rounded-md border border-border/50 bg-popover/95 p-1.5 text-muted-foreground shadow-sm backdrop-blur transition-colors hover:text-foreground"
+                >
+                  <HugeiconsIcon
+                    icon={copied ? Tick02Icon : Copy01Icon}
+                    size={12}
+                    strokeWidth={1.8}
+                  />
+                </button>
+              ) : null}
+            </div>
+          </div>
+        )
       ) : null}
     </div>
   );

@@ -12,9 +12,9 @@ import type {
   AcpMessage,
   AcpMessageRole,
   AcpMode,
-  AcpModeState,
   AcpModel,
   AcpModelState,
+  AcpModeState,
   AcpPlanEntry,
   AcpSessionInfo,
   AcpState,
@@ -58,7 +58,9 @@ function readProviderFromMeta(meta: unknown): string | null {
   return null;
 }
 
-function readProviderFromDescription(description: string | null): string | null {
+function readProviderFromDescription(
+  description: string | null,
+): string | null {
   if (!description) return null;
   const match = description.match(/^\s*Provider\s*:\s*(.+?)\s*$/i);
   return match ? match[1].trim() : null;
@@ -201,14 +203,18 @@ export function reduceAcpUpdate(state: AcpState, params: JsonObject): AcpState {
       return { ...state, commands: parseCommands(update.availableCommands) };
     case "session_info_update":
       return applySessionInfo(state, update);
-    case "config_option_update":
+    case "config_option_update": {
+      const configOptions = mergeConfigOptions(
+        state.configOptions,
+        update.configOptions,
+      );
+      const modeState = modeStateFromOptions(configOptions);
       return {
         ...state,
-        configOptions: mergeConfigOptions(
-          state.configOptions,
-          update.configOptions,
-        ),
+        configOptions,
+        ...(modeState ? { currentMode: modeState.currentModeId } : {}),
       };
+    }
     case "notice":
       return applyNotice(state, update);
     case "compaction_update":
@@ -257,11 +263,7 @@ function applyPlanUpdate(state: AcpState, update: JsonObject): AcpState {
 }
 
 function parseCompactionStatus(value: unknown): AcpCompactionStatus | null {
-  if (
-    value === "in_progress" ||
-    value === "completed" ||
-    value === "failed"
-  ) {
+  if (value === "in_progress" || value === "completed" || value === "failed") {
     return value;
   }
   return null;
@@ -291,7 +293,10 @@ function applyCompactionUpdate(state: AcpState, update: JsonObject): AcpState {
 
 /** Compaction summaries are streamed as content chunks and land in the
  *  transcript as a plain agent message so they survive a reload. */
-function appendCompactionSummary(state: AcpState, update: JsonObject): AcpState {
+function appendCompactionSummary(
+  state: AcpState,
+  update: JsonObject,
+): AcpState {
   const content = parseContentBlock(update.content);
   if (!content) return state;
   const text = asString(content.text);
@@ -301,7 +306,8 @@ function appendCompactionSummary(state: AcpState, update: JsonObject): AcpState 
   const messages = state.messages;
   const last = messages[messages.length - 1];
   const targetId =
-    id ?? (last && last.role === "agent" && last.id.startsWith("anon:")
+    id ??
+    (last && last.role === "agent" && last.id.startsWith("anon:")
       ? last.id
       : null);
   if (targetId) {
@@ -391,7 +397,11 @@ function applySessionInfo(state: AcpState, update: JsonObject): AcpState {
         attempt === null ? "Retrying" : `Retrying (attempt ${attempt})`;
       next = {
         ...next,
-        notice: { kind: "retry", text: message ? `${base}: ${message}` : base, severity: null },
+        notice: {
+          kind: "retry",
+          text: message ? `${base}: ${message}` : base,
+          severity: null,
+        },
       };
     }
   }
@@ -402,7 +412,14 @@ function applySessionInfo(state: AcpState, update: JsonObject): AcpState {
       ? asString((compaction as JsonObject).status)
       : null;
     if (status === "started") {
-      next = { ...next, notice: { kind: "compaction", text: "Compacting conversation", severity: null } };
+      next = {
+        ...next,
+        notice: {
+          kind: "compaction",
+          text: "Compacting conversation",
+          severity: null,
+        },
+      };
     } else if (next.notice?.kind === "compaction") {
       next = { ...next, notice: null };
     }
@@ -736,7 +753,10 @@ function upsertTool(
     content,
     locations,
     rawOutput: update.rawOutput ?? existing.rawOutput,
-    rawInput: mode === "create" ? (update.rawInput ?? existing.rawInput) : existing.rawInput,
+    rawInput:
+      mode === "create"
+        ? (update.rawInput ?? existing.rawInput)
+        : existing.rawInput,
   };
   return { ...state, tools };
 }
@@ -918,7 +938,9 @@ function parseConfigOptionValues(
     // ACP SessionConfigSelectGroup: v1 `group`, v2 `groupId`, both with `name` + `options`.
     if (Array.isArray(object.options)) {
       const groupId =
-        asString(object.groupId) ?? asString(object.group) ?? asString(object.id);
+        asString(object.groupId) ??
+        asString(object.group) ??
+        asString(object.id);
       const groupName = asString(object.name);
       const nestedGroup =
         groupId !== null || groupName !== null
@@ -940,8 +962,7 @@ function parseConfigOptionValues(
       ? null
       : inferProvider(optionValue, name, description, object._meta);
     const groupId = explicitGroupId ?? metaProvider ?? inferred ?? undefined;
-    const groupName =
-      explicitGroupName ?? groupId ?? undefined;
+    const groupName = explicitGroupName ?? groupId ?? undefined;
     const base: AcpConfigOptionValue = {
       value: optionValue,
       name,
@@ -1054,6 +1075,40 @@ export function parseModeState(value: unknown): AcpModeState | null {
   return { currentModeId, availableModes };
 }
 
+/** Permission-mode choices from a v2 `mode` session config option, if any. */
+function modeStateFromOptions(
+  configOptions: readonly AcpConfigOption[],
+): AcpModeState | null {
+  const option = configOptions.find(
+    (candidate) => candidate.category === "mode" && candidate.type === "select",
+  );
+  if (!option || option.options.length === 0) return null;
+  const currentModeId =
+    typeof option.currentValue === "string" ? option.currentValue : "";
+  if (!currentModeId) return null;
+  return {
+    currentModeId,
+    availableModes: option.options.map((value) => ({
+      id: value.value,
+      name: value.name,
+      ...(value.description ? { description: value.description } : {}),
+    })),
+  };
+}
+
+/**
+ * The agent's permission-mode choices in one shape.
+ *
+ * v1 agents report `SessionModeState` with the session; v2 agents expose a
+ * `mode` session config option instead. Policy mapping, the mode menu and the
+ * bridge grant all need one shape for both.
+ */
+export function acpModeState(
+  state: Pick<AcpState, "modeState" | "configOptions">,
+): AcpModeState | null {
+  return state.modeState ?? modeStateFromOptions(state.configOptions);
+}
+
 /**
  * ACP `SessionModelState`. Agents that expose their model catalog this way
  * (instead of a `model` config option) still get a model picker.
@@ -1083,7 +1138,8 @@ export function parseModelState(value: unknown): AcpModelState | null {
       for (const child of model.options) pushModel(child, nested);
       return;
     }
-    const modelId = asString(model.modelId) ?? asString(model.id) ?? asString(model.value);
+    const modelId =
+      asString(model.modelId) ?? asString(model.id) ?? asString(model.value);
     const name = asString(model.name);
     if (!modelId || !name) return;
     const description = asString(model.description);
@@ -1243,7 +1299,9 @@ export function parseEndTurnUsage(
     (() => {
       const input = asNumber(object.inputTokens);
       const output = asNumber(object.outputTokens);
-      return input === null && output === null ? null : (input ?? 0) + (output ?? 0);
+      return input === null && output === null
+        ? null
+        : (input ?? 0) + (output ?? 0);
     })();
   if (total === null) return previous;
   return {

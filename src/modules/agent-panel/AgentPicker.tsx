@@ -45,6 +45,7 @@ import {
   pickerJumpIndex,
   pickerJumpLabel,
 } from "@/modules/agent-panel/lib/picker";
+import { toast } from "sonner";
 import { usePreferencesStore } from "@/modules/settings/preferences";
 import { type AgentId, setAgentModelCatalog } from "@/modules/settings/store";
 import type { AgentTab } from "@/modules/tabs/lib/useTabs";
@@ -92,6 +93,10 @@ export type AgentPickerProps = {
   /** Bumped by "New session" to open this picker. */
   openRequest?: number;
 };
+
+function normalizeCwd(value: string | null): string {
+  return (value ?? "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+}
 
 /** Probes launch a harness: one per account in flight, failures back off. */
 const probeInFlight = new Set<string>();
@@ -199,6 +204,11 @@ export function AgentPickerPanel({
   const installed = usePreferencesStore((state) => state.installedAcpAgents);
   const catalog = usePreferencesStore((state) => state.agentModelCatalog);
   const preferred = usePreferencesStore((state) => state.agentModel);
+  const modelHealth = usePreferencesStore((state) => state.modelHealth);
+  const isModelPaused = (agentId: string, model: string): boolean => {
+    const entry = modelHealth[`${agentId}:${model}`];
+    return Boolean(entry && entry.pausedUntil > Date.now());
+  };
 
   const [agentQuery, setAgentQuery] = useState("");
   const [modelQuery, setModelQuery] = useState("");
@@ -206,6 +216,10 @@ export function AgentPickerPanel({
   const [activeKey, setActiveKey] = useState<string | null>(null);
   const [activeModel, setActiveModel] = useState(0);
   const [probing, setProbing] = useState<string | null>(null);
+  const [probeFailure, setProbeFailure] = useState<{
+    key: string;
+    message: string;
+  } | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const modelSearchRef = useRef<HTMLInputElement>(null);
 
@@ -277,7 +291,16 @@ export function AgentPickerPanel({
     });
     void probeAcpAgent(config)
       .then((result) => {
-        if (result.models.length === 0) return;
+        if (result.models.length === 0) {
+          setProbeFailure({
+            key: catalogKey,
+            message: `${row.label} did not report any models.`,
+          });
+          return;
+        }
+        setProbeFailure((current) =>
+          current?.key === catalogKey ? null : current,
+        );
         void setAgentModelCatalog(
           catalogKey,
           result.models.map((model) => ({
@@ -289,8 +312,12 @@ export function AgentPickerPanel({
           })),
         );
       })
-      .catch(() => {
+      .catch((error) => {
         probeRetriedAt.set(catalogKey, Date.now());
+        setProbeFailure({
+          key: catalogKey,
+          message: String(error).slice(0, 240),
+        });
       })
       .finally(() => {
         probeInFlight.delete(catalogKey);
@@ -328,7 +355,8 @@ export function AgentPickerPanel({
       const openTab = tabs.find(
         (tab) =>
           tab.agent === target.agent &&
-          (tab.profileId ?? null) === (target.profileId ?? null),
+          (tab.profileId ?? null) === (target.profileId ?? null) &&
+          normalizeCwd(tab.cwd) === normalizeCwd(cwd),
       );
       if (openTab) {
         onActivateTab?.(openTab.id);
@@ -347,16 +375,26 @@ export function AgentPickerPanel({
       }
       const remembered =
         preferred[modelCatalogKey(target.agent, target.profileId)];
-      onOpenAgent(target.agent, target.profileId, remembered ?? null);
+      const paused = remembered
+        ? Boolean(
+            modelHealth[`${target.agent}:${remembered}`] &&
+              (modelHealth[`${target.agent}:${remembered}`]?.pausedUntil ?? 0) >
+                Date.now(),
+          )
+        : false;
+      const model = paused ? null : (remembered ?? null);
+      onOpenAgent(target.agent, target.profileId, model);
       close();
     },
     [
       agent,
       close,
+      cwd,
       onActivateTab,
       onOpenAgent,
       onSpawnAgent,
       onSwitchProfile,
+      modelHealth,
       preferred,
       profileId,
       spawnPrompt,
@@ -367,6 +405,13 @@ export function AgentPickerPanel({
   const pickModel = useCallback(
     (model: CatalogModel) => {
       if (!row) return;
+      const pausedEntry = modelHealth[`${row.agent}:${model.id}`];
+      if (pausedEntry && pausedEntry.pausedUntil > Date.now()) {
+        toast.error(
+          "This model is paused after repeated failures. Clear it in Settings → ACP or choose another model.",
+        );
+        return;
+      }
       if (onSpawnAgent) {
         onSpawnAgent(row.agent, row.profileId, model.id, spawnPrompt ?? "");
         close();
@@ -383,6 +428,7 @@ export function AgentPickerPanel({
     [
       close,
       liveRow,
+      modelHealth,
       onOpenAgent,
       onSelectModel,
       onSpawnAgent,
@@ -474,6 +520,7 @@ export function AgentPickerPanel({
       return "No models match your search.";
     }
     if (probing === catalogKey) return `Loading ${row.label} models...`;
+    if (probeFailure?.key === catalogKey) return probeFailure.message;
     if (row.agent === "pi") return "Pi keeps its own model list.";
     return `Open ${row.label} to load its models.`;
   })();
@@ -644,6 +691,9 @@ export function AgentPickerPanel({
                     const selected =
                       model.id === (liveRow ? modelId : undefined);
                     const highlighted = index === activeModel;
+                    const paused = Boolean(
+                      row && isModelPaused(row.agent, model.id),
+                    );
                     return (
                       <button
                         key={`${model.id}:${index}`}
@@ -665,6 +715,11 @@ export function AgentPickerPanel({
                         <span className="min-w-0 flex-1 truncate">
                           {model.name}
                         </span>
+                        {paused ? (
+                          <span className="shrink-0 rounded bg-amber-500/15 px-1 text-[9px] leading-4 text-amber-600 dark:text-amber-400">
+                            Paused
+                          </span>
+                        ) : null}
                         {modelIsFree(model) ? (
                           <span className="shrink-0 rounded bg-emerald-500/15 px-1 text-[9px] leading-4 text-emerald-600 dark:text-emerald-400">
                             Free

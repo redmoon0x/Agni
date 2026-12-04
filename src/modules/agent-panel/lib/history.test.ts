@@ -4,6 +4,7 @@ import {
   filterSessions,
   harnessFacets,
   relativeTime,
+  resumeSessionId,
   sessionSize,
 } from "@/modules/agent-panel/lib/history";
 
@@ -40,6 +41,25 @@ const sessions: HarnessSession[] = [
     cwd: "D:/agni/",
   }),
 ];
+
+describe("resumeSessionId", () => {
+  it("turns a Claude session file path into its ACP id", () => {
+    expect(
+      resumeSessionId(
+        "claude",
+        "C:\\Users\\me\\.claude\\projects\\D--proj\\3f2b1c.jsonl",
+      ),
+    ).toBe("3f2b1c");
+    expect(resumeSessionId("claude", "D:/x/abc.jsonl")).toBe("abc");
+  });
+
+  it("passes other harness ids through", () => {
+    expect(resumeSessionId("hermes", "hermes:7")).toBe("hermes:7");
+    expect(resumeSessionId("pi", "D:\\x\\1_abc.jsonl")).toBe(
+      "D:\\x\\1_abc.jsonl",
+    );
+  });
+});
 
 describe("filterSessions", () => {
   const all = { query: "", harness: null, cwd: null };

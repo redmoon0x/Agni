@@ -111,7 +111,7 @@ pub struct AcpAgentDescriptor {
     pub program: &'static str,
     pub args: &'static [&'static str],
     /// Program probed for PATH availability, which can differ from `program`
-    /// (Claude launches Zed's npx adapter but is offered when `claude` exists).
+    /// (Claude launches the ACP org's npx adapter but is offered when `claude` exists).
     pub probe_program: &'static str,
     pub extra_env: &'static [(&'static str, &'static str)],
 }
@@ -145,7 +145,7 @@ const ACP_AGENTS: &[AcpAgentDescriptor] = &[
         id: "claude",
         label: "Claude Code",
         program: "npx",
-        args: &["-y", "@zed-industries/claude-code-acp"],
+        args: &["-y", "@agentclientprotocol/claude-agent-acp"],
         probe_program: "claude",
         extra_env: &[],
     },
@@ -163,6 +163,54 @@ const ACP_AGENTS: &[AcpAgentDescriptor] = &[
         program: "omp",
         args: &["acp"],
         probe_program: "omp",
+        extra_env: &[],
+    },
+    AcpAgentDescriptor {
+        id: "cline",
+        label: "Cline",
+        program: "cline",
+        args: &["--acp"],
+        probe_program: "cline",
+        extra_env: &[],
+    },
+    AcpAgentDescriptor {
+        id: "cursor",
+        label: "Cursor CLI",
+        program: "cursor-agent",
+        args: &["acp"],
+        probe_program: "cursor-agent",
+        extra_env: &[],
+    },
+    AcpAgentDescriptor {
+        id: "devin",
+        label: "Devin CLI",
+        program: "devin",
+        args: &["acp"],
+        probe_program: "devin",
+        extra_env: &[],
+    },
+    AcpAgentDescriptor {
+        id: "github-copilot",
+        label: "GitHub Copilot CLI",
+        program: "copilot",
+        args: &["--no-auto-update", "--acp", "--stdio"],
+        probe_program: "copilot",
+        extra_env: &[],
+    },
+    AcpAgentDescriptor {
+        id: "deepseek",
+        label: "DeepSeek",
+        program: "dsh",
+        args: &["--profile", "acp"],
+        probe_program: "dsh",
+        extra_env: &[],
+    },
+    AcpAgentDescriptor {
+        id: "grok",
+        label: "Grok Build",
+        program: "grok",
+        args: &["--no-auto-update", "agent", "stdio"],
+        probe_program: "grok",
         extra_env: &[],
     },
 ];
@@ -1369,35 +1417,35 @@ fn build_program_command(
     if workspace.is_wsl() {
         return Err("WSL ACP sessions are only available on Windows".into());
     }
-    let mut command = Command::new(local_program(descriptor.program));
+    let mut command = Command::new(local_program_for(descriptor.id, descriptor.program));
     command.args(descriptor.args.iter().copied());
     Ok(command)
 }
 
+/// Resolves a built-in agent's program. Copilot needs the standalone CLI,
+/// never the VS Code shim that may sit earlier on PATH.
+pub(crate) fn local_program_for(agent: &str, program: &str) -> PathBuf {
+    if agent == "github-copilot" {
+        if let Some(path) = crate::modules::proc::find_program_excluding(
+            program,
+            crate::modules::proc::is_vscode_copilot_shim,
+        ) {
+            return path;
+        }
+    }
+    local_program(program)
+}
+
 #[cfg(windows)]
 pub(crate) fn local_program(program: &str) -> PathBuf {
-    let candidates = [
-        format!("{program}.exe"),
-        format!("{program}.cmd"),
-        format!("{program}.bat"),
-    ];
-    if let Some(path) = std::env::var_os("PATH").and_then(|path| {
-        std::env::split_paths(&path)
-            .flat_map(|directory| {
-                candidates
-                    .iter()
-                    .map(move |candidate| directory.join(candidate))
-            })
-            .find(|candidate| candidate.is_file())
-    }) {
-        return path;
-    }
-    PathBuf::from(format!("{program}.cmd"))
+    crate::modules::proc::find_program(program)
+        .unwrap_or_else(|| PathBuf::from(format!("{program}.cmd")))
 }
 
 #[cfg(not(windows))]
 pub(crate) fn local_program(program: &str) -> PathBuf {
-    PathBuf::from(program)
+    crate::modules::proc::find_program(program)
+        .unwrap_or_else(|| PathBuf::from(program))
 }
 
 fn validate_message(message: &Value) -> Result<(), String> {
@@ -1575,7 +1623,7 @@ mod tests {
         assert_eq!(descriptor.args, ["acp"]);
         let descriptor = resolve_acp_agent("claude").unwrap();
         assert_eq!(descriptor.program, "npx");
-        assert_eq!(descriptor.args, ["-y", "@zed-industries/claude-code-acp"]);
+        assert_eq!(descriptor.args, ["-y", "@agentclientprotocol/claude-agent-acp"]);
         assert_eq!(descriptor.probe_program, "claude");
         let descriptor = resolve_acp_agent("hermes").unwrap();
         assert_eq!(descriptor.program, "hermes");

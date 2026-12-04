@@ -126,43 +126,52 @@ export function SettingsApp() {
   }, []);
 
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-background text-foreground select-none">
+    <div className="panda-settings flex h-screen flex-col overflow-hidden bg-background text-foreground select-none">
       <header
         data-tauri-drag-region
-        className={`flex h-11 shrink-0 items-center border-b border-border/60 bg-card/60 ${
+        className={`flex h-8 shrink-0 items-center border-b border-border/60 bg-card/60 ${
           IS_MAC ? "pr-3 pl-22" : "pr-0 pl-3"
         }`}
       >
-        <Tabs
-          data-tauri-drag-region
-          value={active}
-          onValueChange={(v) => setActive(v as SettingsTab)}
-          orientation="horizontal"
-          className="flex-1 items-center"
-        >
-          <TabsList className="mx-auto h-7 bg-muted/40 px-2">
-            {TABS.map((t) => (
-              <TabsTrigger
-                key={t.id}
-                value={t.id}
-                className="h-6 gap-1.5 px-2.5 text-[11.5px]"
-              >
-                <HugeiconsIcon icon={t.icon} size={12} strokeWidth={1.75} />
-                <span>{t.label}</span>
-              </TabsTrigger>
-            ))}
-          </TabsList>
-        </Tabs>
+        <span className="text-[11px] text-muted-foreground">Agni</span>
+        <span className="flex-1" />
         {USE_CUSTOM_WINDOW_CONTROLS && <WindowControls closeOnly />}
       </header>
-
-      <main className="min-h-0 flex-1 overflow-y-auto px-8 pt-6 pb-7 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-        <div
-          className={`mx-auto w-full ${active === "usage" ? "max-w-240" : "max-w-160"}`}
-        >
-          {ActiveSection && <ActiveSection />}
-        </div>
-      </main>
+      <div className="flex min-h-0 flex-1">
+        <aside className="panda-settings-nav flex shrink-0 flex-col border-r border-border/60">
+          <p className="panda-settings-brand">Settings</p>
+          <Tabs
+            value={active}
+            onValueChange={(v) => setActive(v as SettingsTab)}
+            orientation="vertical"
+            className="min-h-0 flex-1"
+          >
+            <TabsList className="panda-settings-list">
+              {TABS.map((t) => (
+                <TabsTrigger
+                  key={t.id}
+                  value={t.id}
+                  className="h-6 gap-1.5 px-2.5 text-[11.5px]"
+                >
+                  <HugeiconsIcon icon={t.icon} size={12} strokeWidth={1.75} />
+                  <span>{t.label}</span>
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </Tabs>
+        </aside>
+        <main className="min-h-0 flex-1 overflow-y-auto px-8 pt-6 pb-7 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          <div
+            className={`mx-auto w-full ${
+              active === "usage"
+                ? "max-w-240 panda-settings-wide"
+                : "max-w-160 panda-settings-content"
+            }`}
+          >
+            {ActiveSection && <ActiveSection />}
+          </div>
+        </main>
+      </div>
       <Toaster position="bottom-right" />
     </div>
   );

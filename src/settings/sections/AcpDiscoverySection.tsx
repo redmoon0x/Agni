@@ -9,9 +9,11 @@ import {
   Search01Icon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
+import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { IS_WINDOWS } from "@/lib/platform";
+import { ACP_AGENT_LIST } from "@/modules/acp-agent/lib/agent";
 import { workspaceCurrentDir } from "@/lib/native";
 import {
   type AcpProbe,
@@ -25,8 +27,15 @@ import {
   listInstalledAcpAgents,
   uninstallAcpRegistryAgent,
 } from "@/modules/acp-agent/registry";
+import {
+  type AgentUpdate,
+  checkAgentUpdates,
+} from "@/modules/acp-agent/updates";
 import { usePreferencesStore } from "@/modules/settings/preferences";
-import { setInstalledAcpAgents } from "@/modules/settings/store";
+import {
+  setInstalledAcpAgents,
+  setModelHealth,
+} from "@/modules/settings/store";
 import { SectionHeader } from "../components/SectionHeader";
 import { CapabilityInventory } from "./CapabilityInventory";
 
@@ -48,11 +57,62 @@ export function AcpDiscoverySection() {
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [probes, setProbes] = useState<Record<string, ProbeState>>({});
+  const [updates, setUpdates] = useState<Record<string, AgentUpdate>>({});
+  const [updatesBusy, setUpdatesBusy] = useState(false);
+  const [updatesError, setUpdatesError] = useState<string | null>(null);
+  const [builtinVersions, setBuiltinVersions] = useState<
+    Record<string, string>
+  >({});
+  const modelHealth = usePreferencesStore((state) => state.modelHealth);
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const pausedModels = Object.entries(modelHealth).filter(
+    ([, entry]) => entry.pausedUntil > now,
+  );
 
   const installedIds = useMemo(
     () => new Set(installed.map((agent) => agent.id)),
     [installed],
   );
+  const updateAgents = useMemo(() => {
+    const map = new Map<
+      string,
+      { id: string; label: string; version: string }
+    >();
+    for (const agent of ACP_AGENT_LIST) {
+      const version = builtinVersions[agent.id];
+      if (version) {
+        map.set(agent.id, { id: agent.id, label: agent.label, version });
+      }
+    }
+    for (const agent of installed) {
+      map.set(agent.id, {
+        id: agent.id,
+        label: agent.label,
+        version: agent.version,
+      });
+    }
+    return [...map.values()].sort((a, b) => a.label.localeCompare(b.label));
+  }, [builtinVersions, installed]);
+
+  useEffect(() => {
+    void invoke<{ id: string; version: string }[]>("agent_versions", {
+      agents: ACP_AGENT_LIST.map((agent) => agent.id),
+    })
+      .then((list) => {
+        setBuiltinVersions(
+          Object.fromEntries(
+            list
+              .filter((entry) => entry.version)
+              .map((entry) => [entry.id, entry.version]),
+          ),
+        );
+      })
+      .catch(() => {});
+  }, []);
 
   const loadRegistry = useCallback(async () => {
     setLoading(true);
@@ -94,6 +154,22 @@ export function AcpDiscoverySection() {
         .includes(term),
     );
   }, [agents, query]);
+
+  const checkUpdates = async () => {
+    if (updateAgents.length === 0) return;
+    setUpdatesBusy(true);
+    setUpdatesError(null);
+    try {
+      const result = await checkAgentUpdates(updateAgents);
+      setUpdates(
+        Object.fromEntries(result.map((update) => [update.id, update])),
+      );
+    } catch (cause) {
+      setUpdatesError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setUpdatesBusy(false);
+    }
+  };
 
   const probe = async (agent: InstalledAcpAgent) => {
     setProbes((current) => {
@@ -161,9 +237,7 @@ export function AcpDiscoverySection() {
       });
     } catch (cause) {
       setError(
-        cause instanceof Error
-          ? cause.message
-          : "Could not remove the agent.",
+        cause instanceof Error ? cause.message : "Could not remove the agent.",
       );
     } finally {
       setBusyId(null);
@@ -224,6 +298,114 @@ export function AcpDiscoverySection() {
         </div>
       ) : null}
 
+      {updateAgents.length > 0 ? (
+        <div className="rounded-lg border border-border/60 bg-card/40 p-3">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <p className="text-[12px] font-medium">Agent updates</p>
+              <p className="text-[10px] leading-relaxed text-muted-foreground">
+                Read-only version check against public release feeds. Nothing is
+                installed.
+              </p>
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-7 shrink-0 px-2 text-[10.5px]"
+              disabled={updatesBusy}
+              onClick={() => void checkUpdates()}
+            >
+              {updatesBusy ? "Checking..." : "Check updates"}
+            </Button>
+          </div>
+          {updatesError ? (
+            <p className="mt-1 text-[10px] text-destructive">{updatesError}</p>
+          ) : null}
+          <div className="mt-2 grid gap-1">
+            {updateAgents.map((agent) => {
+              const update = updates[agent.id];
+              const url = update?.url ?? null;
+              const status = !update
+                ? "Not checked"
+                : update.status === "update"
+                  ? `Update ${update.latest ?? ""}`.trim()
+                  : update.status === "current"
+                    ? "Up to date"
+                    : update.status === "manual"
+                      ? "Manual update"
+                      : (update.message ?? "Check failed");
+              return (
+                <div
+                  key={agent.id}
+                  className="flex flex-wrap items-center gap-2 rounded px-1 py-0.5 text-[10.5px]"
+                >
+                  <span className="min-w-0 flex-1 truncate">{agent.label}</span>
+                  <span className="font-mono text-muted-foreground">
+                    {agent.version}
+                  </span>
+                  <span
+                    className={
+                      update?.status === "update"
+                        ? "font-medium text-primary"
+                        : "text-muted-foreground"
+                    }
+                  >
+                    {status}
+                  </span>
+                  {url ? (
+                    <button
+                      type="button"
+                      onClick={() => void openUrl(url)}
+                      className="text-[10px] text-muted-foreground underline decoration-border underline-offset-2 hover:text-foreground"
+                    >
+                      Release
+                    </button>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
+
+      {pausedModels.length > 0 ? (
+        <div className="rounded-lg border border-border/60 bg-card/40 p-3">
+          <p className="text-[12px] font-medium">Model health</p>
+          <p className="text-[10px] leading-relaxed text-muted-foreground">
+            Paused after repeated harness failures. A successful turn clears a
+            model automatically; Resume lifts a pause now.
+          </p>
+          <div className="mt-2 grid gap-1">
+            {pausedModels.map(([key, entry]) => (
+              <div
+                key={key}
+                className="flex flex-wrap items-center gap-2 rounded px-1 py-0.5 text-[10.5px]"
+              >
+                <span className="min-w-0 flex-1 truncate font-mono">{key}</span>
+                <span className="text-amber-600 dark:text-amber-400">
+                  {entry.failures} failure{entry.failures === 1 ? "" : "s"} ·
+                  until{" "}
+                  {new Date(entry.pausedUntil).toLocaleTimeString([], {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })}
+                </span>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="h-6 px-1.5 text-[10px]"
+                  onClick={() => void setModelHealth(key, null)}
+                >
+                  Resume
+                </Button>
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : null}
+
       {loading ? (
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           {Array.from({ length: 6 }, (_, index) => (
@@ -237,7 +419,8 @@ export function AcpDiscoverySection() {
       ) : filteredAgents.length > 0 ? (
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           {filteredAgents.map((agent) => {
-            const entry = installed.find((item) => item.id === agent.id) ?? null;
+            const entry =
+              installed.find((item) => item.id === agent.id) ?? null;
             return (
               <AgentCard
                 key={agent.id}
@@ -293,8 +476,7 @@ function AgentCard({
 }) {
   const detailUrl = agent.website ?? agent.repository;
   const installable =
-    agent.distribution.install !== null ||
-    agent.distribution.download !== null;
+    agent.distribution.install !== null || agent.distribution.download !== null;
   const kindLabel =
     agent.distribution.kind === "npx"
       ? "npx"

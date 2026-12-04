@@ -41,7 +41,20 @@ fn fallback_dirs() -> Vec<PathBuf> {
     push(std::env::var_os("APPDATA"), "npm");
     push(std::env::var_os("LOCALAPPDATA"), "pnpm");
     push(std::env::var_os("LOCALAPPDATA"), "hermes\\bin");
-    push(std::env::var_os("USERPROFILE"), ".bun\\bin");
+    push(std::env::var_os("LOCALAPPDATA"), "Microsoft\\WinGet\\Links");
+    push(std::env::var_os("ProgramFiles"), "nodejs");
+    for tail in [
+        ".local\\bin",
+        ".bun\\bin",
+        ".cargo\\bin",
+        ".volta\\bin",
+        ".opencode\\bin",
+        ".kilo\\bin",
+        ".grok\\bin",
+        ".npm-global\\bin",
+    ] {
+        push(std::env::var_os("USERPROFILE"), tail);
+    }
     dirs
 }
 
@@ -51,9 +64,21 @@ fn fallback_dirs() -> Vec<PathBuf> {
         PathBuf::from("/usr/local/bin"),
         PathBuf::from("/opt/homebrew/bin"),
         PathBuf::from("/home/linuxbrew/.linuxbrew/bin"),
+        PathBuf::from("/usr/bin"),
+        PathBuf::from("/bin"),
     ];
     if let Some(home) = dirs::home_dir() {
-        for tail in [".local/bin", ".bun/bin", ".npm-global/bin", ".volta/bin"] {
+        for tail in [
+            ".local/bin",
+            ".bun/bin",
+            ".cargo/bin",
+            ".npm-global/bin",
+            ".volta/bin",
+            ".opencode/bin",
+            ".kilo/bin",
+            ".grok/bin",
+            ".kimi-code/bin",
+        ] {
             dirs.push(home.join(tail));
         }
     }
@@ -90,15 +115,50 @@ fn is_runnable(path: &std::path::Path) -> bool {
 /// Resolves `program` using the same rules the spawn paths use, so a hit here
 /// means the program would actually start.
 pub fn find_program(program: &str) -> Option<PathBuf> {
+    find_program_excluding(program, |_| false)
+}
+
+/// Like `find_program`, but keeps searching when a matching path is rejected.
+/// Used for launchers that shadow the real CLI on PATH.
+pub fn find_program_excluding(
+    program: &str,
+    skip: impl Fn(&std::path::Path) -> bool,
+) -> Option<PathBuf> {
     let candidates = candidate_names(program);
     search_dirs().into_iter().find_map(|dir| {
         candidates
             .iter()
             .map(|candidate| dir.join(candidate))
-            .find(|path| is_runnable(path))
+            .find(|path| is_runnable(path) && !skip(path))
+    })
+}
+
+/// VS Code ships a `copilot` shim that only launches the IDE's Copilot
+/// extension. It is not the standalone Copilot CLI and speaks no ACP.
+pub fn is_vscode_copilot_shim(path: &std::path::Path) -> bool {
+    path.components().any(|component| {
+        component
+            .as_os_str()
+            .to_string_lossy()
+            .eq_ignore_ascii_case("copilot-shim")
     })
 }
 
 pub fn program_exists(program: &str) -> bool {
     find_program(program).is_some()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_only_the_vscode_copilot_shim() {
+        assert!(is_vscode_copilot_shim(std::path::Path::new(
+            "C:/Users/me/AppData/Local/Programs/Microsoft VS Code/bin/copilot-shim/copilot.exe"
+        )));
+        assert!(!is_vscode_copilot_shim(std::path::Path::new(
+            "C:/Users/me/AppData/Roaming/npm/copilot.cmd"
+        )));
+    }
 }

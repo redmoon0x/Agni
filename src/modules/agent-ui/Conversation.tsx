@@ -26,14 +26,14 @@ export function AgentConversation({
     });
 
   return (
-    <div className={cn("relative flex min-h-0 flex-1 flex-col", className)}>
+    <div className={cn("panda-conversation relative flex min-h-0 flex-1 flex-col", className)}>
       <div
         ref={scrollRef}
         className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
       >
         <div
           ref={contentRef}
-          className="mx-auto flex min-h-full w-full max-w-[880px] flex-col px-5 py-5"
+          className="panda-thread-scroll mx-auto flex min-h-full w-full max-w-[880px] flex-col px-5 py-5"
         >
           {children}
         </div>

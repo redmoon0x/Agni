@@ -43,6 +43,20 @@ export function filterSessions(
   });
 }
 
+/**
+ * The id an ACP harness needs to reopen one of its recorded sessions.
+ *
+ * Claude's store names each session file `<uuid>.jsonl`, while its ACP session
+ * id is the stem. Handing the path to `session/load` looks for
+ * `<path>.jsonl` and fails, so the stem is the only usable id. Other harnesses
+ * record their own id, or have no ACP session loading, so they pass through.
+ */
+export function resumeSessionId(harness: string, id: string): string {
+  if (harness !== "claude") return id;
+  const name = id.replace(/\\/g, "/").split("/").pop() ?? id;
+  return name.endsWith(".jsonl") ? name.slice(0, -".jsonl".length) : name;
+}
+
 /** Harnesses present in the list, most frequent first, for the filter chips. */
 export function harnessFacets(
   sessions: readonly HarnessSession[],

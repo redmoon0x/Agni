@@ -44,7 +44,10 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { clipboardImageFiles } from "@/modules/agent-panel/lib/clipboardImages";
-import { recordPrompt, recallPrompt } from "@/modules/agent-ui/lib/promptHistory";
+import {
+  recordPrompt,
+  recallPrompt,
+} from "@/modules/agent-ui/lib/promptHistory";
 import { redactSecrets } from "@/modules/agent-ui/lib/secrets";
 import { detectAtToken } from "@/modules/agent-ui/lib/tokens";
 import { groupToolRuns } from "@/modules/agent-ui/lib/groupToolRuns";
@@ -305,7 +308,7 @@ function Message({
   if (message.role === "user") {
     return (
       <div className="group/user relative">
-        <AgentUserMessage text={text} />
+        <AgentUserMessage text={text} legacy />
         {onFork ? (
           <button
             type="button"
@@ -324,7 +327,9 @@ function Message({
       {thinking ? (
         <AgentThinking text={thinking} streaming={streaming && !text} />
       ) : null}
-      {text ? <AgentAssistantMessage text={text} streaming={streaming} /> : null}
+      {text ? (
+        <AgentAssistantMessage text={text} streaming={streaming} legacy />
+      ) : null}
     </div>
   );
 }
@@ -933,18 +938,20 @@ function PiComposer({
               ))}
             </DropdownMenuContent>
           </DropdownMenu>
-          <AgentComposerSendButton
-            streaming={session.isStreaming}
-            disabled={
-              connection !== "ready" ||
-              (!session.isStreaming &&
-                ((!input.trim() && attachments.length === 0) || sending))
-            }
-            onClick={() =>
-              session.isStreaming ? runPiAction(abortPi()) : void submit()
-            }
-          />
         </>
+      }
+      send={
+        <AgentComposerSendButton
+          streaming={session.isStreaming}
+          disabled={
+            connection !== "ready" ||
+            (!session.isStreaming &&
+              ((!input.trim() && attachments.length === 0) || sending))
+          }
+          onClick={() =>
+            session.isStreaming ? runPiAction(abortPi()) : void submit()
+          }
+        />
       }
     />
   );
@@ -1564,7 +1571,10 @@ export function PiPanel({
       <AgentConversation
         busy={state.session.isStreaming}
         minimap={(controls) => (
-          <AgentTimelineMinimap markers={minimap} onJump={controls.jumpToFraction} />
+          <AgentTimelineMinimap
+            markers={minimap}
+            onJump={controls.jumpToFraction}
+          />
         )}
       >
         {state.connection === "starting" ? (
@@ -1616,9 +1626,7 @@ export function PiPanel({
                   streaming={
                     state.session.isStreaming && index === timeline.length - 1
                   }
-                  onFork={
-                    item.message.role === "user" ? openForkAt : undefined
-                  }
+                  onFork={item.message.role === "user" ? openForkAt : undefined}
                 />
               ) : item.kind === "tool" ? (
                 <ToolRow

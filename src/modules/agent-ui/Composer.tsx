@@ -60,22 +60,27 @@ export function AgentComposerFrame({
   attachments,
   input,
   toolbar,
+  send,
   hint,
 }: {
   suggestions?: ReactNode;
   attachments?: ReactNode;
   input: ReactNode;
   toolbar: ReactNode;
+  send: ReactNode;
   hint?: string;
 }) {
   return (
-    <div className="relative mx-auto w-full max-w-[980px] shrink-0 px-4 pb-4">
+    <div className="panda-composer relative mx-auto w-full max-w-[980px] shrink-0 px-4 pb-4">
       {suggestions}
-      <div className="rounded-2xl border border-border/60 bg-background/85 shadow-[0_1px_2px_rgba(0,0,0,0.04),0_8px_24px_rgba(0,0,0,0.05)] transition-[border-color,box-shadow] focus-within:border-border focus-within:ring-[3px] focus-within:ring-primary/10">
+      <div className="panda-composer-card rounded-2xl border border-border/60 bg-background/85 shadow-[0_1px_2px_rgba(0,0,0,0.04),0_8px_24px_rgba(0,0,0,0.05)] transition-[border-color,box-shadow] focus-within:border-border focus-within:ring-[3px] focus-within:ring-primary/10">
         {attachments}
         {input}
-        <div className="flex flex-wrap items-center gap-1.5 px-2.5 pb-2">
-          {toolbar}
+        <div className="flex items-end gap-2 px-2.5 pb-2">
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+            {toolbar}
+          </div>
+          {send}
         </div>
       </div>
       {hint ? (

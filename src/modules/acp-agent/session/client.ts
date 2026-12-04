@@ -2,6 +2,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import {
+  acpModeState,
   appendUserPrompt,
   mergeConfigOptions,
   parseSessionListPage,
@@ -268,13 +269,14 @@ export function createAcpClient(config: AcpSessionConfig): AcpClient {
   function bridgeRuntimeMode(): AgniRuntimeMode {
     const state = store.getState();
     const preferred = preferredRuntimeMode();
+    const modes = acpModeState(state);
     if (
       preferred === "plan" &&
-      resolveCompatibleRuntimeMode("plan", state.modeState).clientEnforced
+      resolveCompatibleRuntimeMode("plan", modes).clientEnforced
     ) {
       return "plan";
     }
-    return runtimeModeForCurrent(state.currentMode, state.modeState) ?? preferred;
+    return runtimeModeForCurrent(state.currentMode, modes) ?? preferred;
   }
 
   function enqueueMode(
@@ -301,7 +303,10 @@ export function createAcpClient(config: AcpSessionConfig): AcpClient {
     const state = store.getState();
     if (!state.sessionId) return;
     const desired = preferredRuntimeMode();
-    const resolved = resolveCompatibleRuntimeMode(desired, state.modeState);
+    // v2 agents carry the permission mode as a config option; v1 agents as
+    // `modes`. Resolve against whichever this session has.
+    const modes = acpModeState(state);
+    const resolved = resolveCompatibleRuntimeMode(desired, modes);
     if (!resolved.mode) {
       if (resolved.clientEnforced) {
         store.setState({
@@ -332,6 +337,13 @@ export function createAcpClient(config: AcpSessionConfig): AcpClient {
       });
     }
     if (state.currentMode === resolved.mode) return;
+    const modeOption = state.configOptions.find(
+      (option) => option.category === "mode" && option.type === "select",
+    );
+    if (modeOption) {
+      await setConfigOption(modeOption.id, resolved.mode);
+      return;
+    }
     await enqueueMode(resolved.mode, state.sessionId);
   }
 
@@ -1410,10 +1422,16 @@ export function createAcpClient(config: AcpSessionConfig): AcpClient {
     const originalValue = state.configOptions.find(
       (option) => option.id === configId,
     )?.currentValue;
+    const changedMode =
+      state.configOptions.find((option) => option.id === configId)?.category ===
+      "mode";
     store.setState({
       configOptions: state.configOptions.map((option) =>
         option.id === configId ? { ...option, currentValue: value } : option,
       ),
+      ...(changedMode && typeof value === "string"
+        ? { currentMode: value }
+        : {}),
     });
     const params: Record<string, unknown> = { sessionId, configId, value };
     if (typeof value === "boolean") params.type = "boolean";

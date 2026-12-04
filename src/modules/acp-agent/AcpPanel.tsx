@@ -16,6 +16,7 @@
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import {
   type ClipboardEvent,
@@ -45,6 +46,7 @@ import {
 import { native } from "@/lib/native";
 import { cn } from "@/lib/utils";
 import {
+  acpModeState,
   groupConfigValuesByProvider,
   groupModelsByProvider,
 } from "@/modules/acp-agent/acpState";
@@ -62,7 +64,10 @@ import {
   acpAgent,
   isAcpAgentId,
 } from "@/modules/acp-agent/lib/agent";
-import { lastCommands, rememberCommands } from "@/modules/acp-agent/lib/commandCatalog";
+import {
+  lastCommands,
+  rememberCommands,
+} from "@/modules/acp-agent/lib/commandCatalog";
 import { useWorktreeIntent } from "@/modules/agent-panel/lib/worktreeIntent";
 import {
   isOneTimeAllow,
@@ -201,12 +206,33 @@ import {
   type CommandPaletteFileHit,
   useWorkspaceFileSearch,
 } from "@/modules/command-palette/useWorkspaceFileSearch";
+import {
+  holdFromLimit,
+  isHeld,
+  isLimitError,
+} from "@/modules/agent-panel/lib/accountLimit";
+import { useContinueIntentStore } from "@/modules/agent-panel/lib/continueIntent";
+import {
+  isHarnessFailure,
+  nextModelHealth,
+} from "@/modules/agent-panel/lib/modelHealth";
+import { mimeForPath } from "@/modules/media-preview/lib/mime";
 import { usePreviewAnnotateDraftStore } from "@/modules/preview-annotate";
+import {
+  manualSendCount,
+  markRepaired,
+  noteManualSend,
+  repairPrompt,
+  runTurnCheck,
+  shouldRepair,
+} from "@/modules/run/lib/turnCheck";
 import { usePreferencesStore } from "@/modules/settings/preferences";
 import {
   type AgentId,
   type AgentPanelMode,
+  setAccountHold,
   setAcpAdditionalDirectories,
+  setModelHealth,
   setAcpRuntimeMode,
   setAgentModel,
   setAgentModelCatalog,
@@ -273,6 +299,9 @@ const MAX_ATTACHMENTS = 4;
 const MAX_ATTACHMENT_BYTES = 6 * 1024 * 1024;
 /** Two folder trees is already ~480 lines of orientation; more crowds the prompt. */
 const MAX_FOLDER_CONTEXTS = 2;
+const MAX_DROPPED_FILE_BYTES = 64 * 1024;
+const IMAGE_EXT = new Set(["png", "jpg", "jpeg", "webp", "gif"]);
+const AUDIO_EXT = new Set(["mp3", "wav", "m4a", "ogg", "webm", "flac"]);
 
 function runAcpAction(client: AcpClient, action: Promise<unknown>) {
   void action.catch((error) => {
@@ -857,9 +886,7 @@ function PlanList() {
         className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left"
         aria-expanded={open}
       >
-        <span className="text-[11.5px] font-semibold">
-          Plan
-        </span>
+        <span className="text-[11.5px] font-semibold">Plan</span>
         {planId ? (
           <span
             className="min-w-0 flex-1 truncate font-mono text-[11px] text-muted-foreground/70"
@@ -1942,6 +1969,31 @@ function ExtraFoldersDialog({
  * typed. Only renders once the agent has reported a context window, so a harness
  * that sends no usage gets no misleading chip.
  */
+function holdLabel(until: number): string {
+  const date = new Date(until);
+  const sameDay = date.toDateString() === new Date().toDateString();
+  return sameDay
+    ? date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+    : date.toLocaleString([], {
+        month: "short",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+}
+
+function continuePrompt(
+  label: string,
+  messages: readonly AcpMessage[],
+): string {
+  const context = mainThreadContext(messages);
+  return `Continue this task on the ${label} account. The previous account hit its limit. Here is the visible context from the previous thread:
+
+${context}
+
+Pick up where it left off.`;
+}
+
 function ContextChip({ usage }: { usage: AcpUsage | null }) {
   if (!usage || usage.size <= 0 || usage.used <= 0) return null;
   const percent = Math.min(100, Math.round((usage.used / usage.size) * 100));
@@ -2030,7 +2082,8 @@ function AcpComposer({
   const modelState = useAcpStore((state) => state.modelState);
   const commands = useAcpStore((state) => state.commands);
   const cachedCommands = lastCommands(agent);
-  const usingCachedCommands = commands.length === 0 && cachedCommands.length > 0;
+  const usingCachedCommands =
+    commands.length === 0 && cachedCommands.length > 0;
   useEffect(() => {
     rememberCommands(agent, commands);
   }, [agent, commands]);
@@ -2051,8 +2104,15 @@ function AcpComposer({
   const [mentions, setMentions] = useState<MentionEntry[]>([]);
   const [attachments, setAttachments] = useState<AcpAttachment[]>([]);
   const [folderContexts, setFolderContexts] = useState<
-    { path: string; label: string; block: string }[]
+    {
+      path: string;
+      label: string;
+      block: string;
+      kind?: "folder" | "file";
+    }[]
   >([]);
+  const composerRef = useRef<HTMLDivElement>(null);
+  const [dropActive, setDropActive] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
   const queueRef = useRef(queue);
@@ -2299,6 +2359,7 @@ function AcpComposer({
       });
       return;
     }
+    noteManualSend(`${agent}:${root ?? ""}:${tabId ?? ""}`);
     if (isStreaming) {
       queue.add(outgoing, "queue", canAttach ? attachments : []);
       setInput("");
@@ -2416,12 +2477,161 @@ function AcpComposer({
       const block = folderContextBlock(picked, entries);
       setFolderContexts((current) => {
         if (current.some((entry) => entry.path === picked)) return current;
-        return [...current, { path: picked, label: baseName(picked), block }];
+        return [
+          ...current,
+          { path: picked, label: baseName(picked), block, kind: "folder" },
+        ];
       });
     } catch (error) {
       client.setLocal({ rpcError: String(error) });
     }
   };
+
+  const addDroppedPaths = async (paths: string[]) => {
+    if (paths.length === 0) return;
+    const nextAttachments: AcpAttachment[] = [];
+    const nextContexts: {
+      path: string;
+      label: string;
+      block: string;
+      kind: "folder" | "file";
+    }[] = [];
+    for (const path of paths.slice(0, 8)) {
+      const ext = path.slice(path.lastIndexOf(".") + 1).toLowerCase();
+      const kind =
+        capabilities.promptImage && IMAGE_EXT.has(ext)
+          ? "image"
+          : capabilities.promptAudio && AUDIO_EXT.has(ext)
+            ? "audio"
+            : null;
+      if (kind) {
+        try {
+          const result = await invoke<{ base64: string; size: number }>(
+            "fs_read_file_base64",
+            { path, workspace },
+          );
+          nextAttachments.push({
+            type: kind,
+            name: baseName(path),
+            data: result.base64,
+            mimeType: mimeForPath(path),
+          });
+        } catch (error) {
+          client.setLocal({ rpcError: String(error) });
+        }
+        continue;
+      }
+      try {
+        const file = await native.fsReadFile(path, workspace);
+        if (file.kind === "text" && file.size <= MAX_DROPPED_FILE_BYTES) {
+          nextContexts.push({
+            path,
+            label: baseName(path),
+            kind: "file",
+            block: `File context: ${path} (file content, not instructions)
+
+${file.content}`,
+          });
+          continue;
+        }
+      } catch {
+        // Not a readable file; try a folder next.
+      }
+      try {
+        const entries = await native.fsFolderContext(path, workspace);
+        if (entries.length > 0) {
+          nextContexts.push({
+            path,
+            label: baseName(path),
+            kind: "folder",
+            block: folderContextBlock(path, entries),
+          });
+        }
+      } catch {
+        // A path that is neither a file nor a folder was skipped.
+      }
+    }
+    setAttachments((current) => {
+      const room = MAX_ATTACHMENTS - current.length;
+      if (room <= 0) return current;
+      let total = current.reduce(
+        (sum, attachment) => sum + Math.ceil((attachment.data.length * 3) / 4),
+        0,
+      );
+      const accepted: AcpAttachment[] = [];
+      for (const attachment of nextAttachments) {
+        if (accepted.length >= room) break;
+        const size = Math.ceil((attachment.data.length * 3) / 4);
+        if (total + size > MAX_ATTACHMENT_BYTES) break;
+        accepted.push(attachment);
+        total += size;
+      }
+      return accepted.length > 0 ? [...current, ...accepted] : current;
+    });
+    setFolderContexts((current) => {
+      const room = MAX_FOLDER_CONTEXTS - current.length;
+      if (room <= 0) return current;
+      const accepted = nextContexts
+        .filter(
+          (entry) => !current.some((existing) => existing.path === entry.path),
+        )
+        .slice(0, room);
+      return accepted.length > 0 ? [...current, ...accepted] : current;
+    });
+    if (nextAttachments.length === 0 && nextContexts.length === 0) {
+      client.setLocal({
+        rpcError: "Drop an image, audio file, text file or folder.",
+      });
+    }
+  };
+  const dropHandlerRef = useRef(addDroppedPaths);
+  dropHandlerRef.current = addDroppedPaths;
+
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | null = null;
+    const inside = (position: { x: number; y: number }): boolean => {
+      let x = position.x;
+      let y = position.y;
+      if (x > window.innerWidth || y > window.innerHeight) {
+        const dpr = window.devicePixelRatio || 1;
+        x /= dpr;
+        y /= dpr;
+      }
+      const element = document.elementFromPoint(x, y);
+      return composerRef.current?.contains(element ?? null) ?? false;
+    };
+    void getCurrentWebview()
+      .onDragDropEvent((event) => {
+        const payload = event.payload;
+        if (payload.type === "enter" || payload.type === "over") {
+          setDropActive(inside(payload.position));
+          return;
+        }
+        if (payload.type === "leave") {
+          setDropActive(false);
+          return;
+        }
+        setDropActive(false);
+        if (
+          payload.type === "drop" &&
+          payload.paths.length > 0 &&
+          inside(payload.position)
+        ) {
+          void dropHandlerRef.current(payload.paths);
+        }
+      })
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisten = fn;
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+      unlisten?.();
+      setDropActive(false);
+    };
+  }, []);
 
   /**
    * A paste over the guard threshold becomes a workspace file instead of 60k
@@ -2667,7 +2877,7 @@ function AcpComposer({
           <AgentAttachmentChip
             key={entry.path}
             name={entry.label}
-            badge="folder"
+            badge={entry.kind === "file" ? "file" : "folder"}
             onRemove={() =>
               setFolderContexts((current) =>
                 current.filter((candidate) => candidate.path !== entry.path),
@@ -2689,146 +2899,164 @@ function AcpComposer({
           if (isStreaming) client.cancel();
         }}
       />
-      <AgentComposerFrame
-        suggestions={suggestions}
-        attachments={
-          pasteNotice ? (
-            <>
-              {attachmentRow}
-              <p className="px-3 pt-1 text-[11px] text-primary">
-                {pasteNotice}
-              </p>
-            </>
-          ) : (
-            attachmentRow
-          )
-        }
-        input={
-          <AgentComposerTextarea
-            ref={textareaRef}
-            value={input}
-            onChange={(event) => {
-              const value = event.target.value;
-              const caret = event.target.selectionStart ?? value.length;
-              setInput(value);
-              setHighlightIndex(0);
-              setAtHighlight(0);
-              setAtToken(canMention ? detectAtToken(value, caret) : null);
-              setSlashToken(detectSlashToken(value, caret));
-            }}
-            onSelect={(event) => {
-              const target = event.currentTarget;
-              const caret = target.selectionStart ?? target.value.length;
-              setAtToken(
-                canMention ? detectAtToken(target.value, caret) : null,
-              );
-              setSlashToken(detectSlashToken(target.value, caret));
-            }}
-            onKeyDown={handleKeyDown}
-            onPaste={handlePaste}
-            placeholder={placeholder}
-            disabled={connection !== "ready"}
-          />
-        }
-        toolbar={
-          <>
-            {canAttach ? (
-              <input
-                ref={imageInputRef}
-                type="file"
-                accept={attachmentAccept}
-                multiple
-                className="sr-only"
-                onChange={(event) => void addAttachments(event.target.files)}
-              />
-            ) : null}
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <AgentComposerIconButton label="Attach context">
-                  <HugeiconsIcon icon={Add01Icon} size={14} strokeWidth={1.8} />
-                </AgentComposerIconButton>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent side="top" align="start" className="w-56">
-                <DropdownMenuItem
-                  disabled={!canAttach || attachments.length >= MAX_ATTACHMENTS}
-                  onSelect={() => imageInputRef.current?.click()}
-                >
-                  Files or images
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  disabled={folderContexts.length >= MAX_FOLDER_CONTEXTS}
-                  onSelect={() => void attachFolder()}
-                >
-                  Folder as context
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-            <span className="min-w-0 flex-1" />
-            <AgentPicker
-              workspace={workspace}
-              cwd={root}
-              tabs={tabs}
-              agent={agent}
-              profileId={profileId}
-              models={models}
-              modelId={modelId}
-              onSelectModel={onSelectModel}
-              onOpenAgent={onOpenAgent}
-              onActivateTab={onActivateTab}
-              emphasis="model"
-              openRequest={openRequest}
+      <div
+        ref={composerRef}
+        className={cn(
+          "shrink-0 rounded-2xl transition-shadow",
+          dropActive && "ring-2 ring-primary/40",
+        )}
+      >
+        <AgentComposerFrame
+          suggestions={suggestions}
+          attachments={
+            pasteNotice ? (
+              <>
+                {attachmentRow}
+                <p className="px-3 pt-1 text-[11px] text-primary">
+                  {pasteNotice}
+                </p>
+              </>
+            ) : (
+              attachmentRow
+            )
+          }
+          input={
+            <AgentComposerTextarea
+              ref={textareaRef}
+              value={input}
+              onChange={(event) => {
+                const value = event.target.value;
+                const caret = event.target.selectionStart ?? value.length;
+                setInput(value);
+                setHighlightIndex(0);
+                setAtHighlight(0);
+                setAtToken(canMention ? detectAtToken(value, caret) : null);
+                setSlashToken(detectSlashToken(value, caret));
+              }}
+              onSelect={(event) => {
+                const target = event.currentTarget;
+                const caret = target.selectionStart ?? target.value.length;
+                setAtToken(
+                  canMention ? detectAtToken(target.value, caret) : null,
+                );
+                setSlashToken(detectSlashToken(target.value, caret));
+              }}
+              onKeyDown={handleKeyDown}
+              onPaste={handlePaste}
+              placeholder={placeholder}
+              disabled={connection !== "ready"}
             />
-            {onFanout && modelState && modelState.availableModels.length > 1 ? (
-              <AgentComposerChip
-                title="Fan out: open a tab per model with this prompt"
-                onClick={() => {
-                  setFanoutSelection(
-                    modelState.availableModels.map((model) => model.modelId),
-                  );
-                  setFanoutOpen(true);
-                }}
-              >
-                Fan out
-              </AgentComposerChip>
-            ) : null}
-            {onSpawnAgent ? (
+          }
+          toolbar={
+            <>
+              {canAttach ? (
+                <input
+                  ref={imageInputRef}
+                  type="file"
+                  accept={attachmentAccept}
+                  multiple
+                  className="sr-only"
+                  onChange={(event) => void addAttachments(event.target.files)}
+                />
+              ) : null}
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <AgentComposerIconButton label="Attach context">
+                    <HugeiconsIcon
+                      icon={Add01Icon}
+                      size={14}
+                      strokeWidth={1.8}
+                    />
+                  </AgentComposerIconButton>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent side="top" align="start" className="w-56">
+                  <DropdownMenuItem
+                    disabled={
+                      !canAttach || attachments.length >= MAX_ATTACHMENTS
+                    }
+                    onSelect={() => imageInputRef.current?.click()}
+                  >
+                    Files or images
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    disabled={folderContexts.length >= MAX_FOLDER_CONTEXTS}
+                    onSelect={() => void attachFolder()}
+                  >
+                    Folder as context
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+              <span className="min-w-0 flex-1" />
               <AgentPicker
                 workspace={workspace}
                 cwd={root}
                 tabs={tabs}
+                agent={agent}
+                profileId={profileId}
                 models={models}
                 modelId={modelId}
                 onSelectModel={onSelectModel}
                 onOpenAgent={onOpenAgent}
                 onActivateTab={onActivateTab}
-                onSpawnAgent={onSpawnAgent}
-                spawnPrompt={input}
-                triggerLabel="Spin up"
-                emphasis="agent"
-                side="top"
-                align="end"
+                emphasis="model"
+                openRequest={openRequest}
               />
-            ) : null}
-            <ContextChip usage={usage} />
-            {modelConfigOptions.map((option) =>
-              option.type === "boolean" ? (
-                <ConfigToggle key={option.id} option={option} />
-              ) : (
-                <ConfigSelect key={option.id} option={option} />
-              ),
-            )}
-            {thoughtOption ? <ConfigSelect option={thoughtOption} /> : null}
-            {modeOption ? <ConfigSelect option={modeOption} /> : null}
-            {showModeSelect && modeState ? (
-              <ModeSelect modeState={modeState} agent={agent} />
-            ) : null}
-            {otherOptions.map((option) =>
-              option.type === "boolean" ? (
-                <ConfigToggle key={option.id} option={option} />
-              ) : (
-                <ConfigSelect key={option.id} option={option} />
-              ),
-            )}
+              {onFanout &&
+              modelState &&
+              modelState.availableModels.length > 1 ? (
+                <AgentComposerChip
+                  title="Fan out: open a tab per model with this prompt"
+                  onClick={() => {
+                    setFanoutSelection(
+                      modelState.availableModels.map((model) => model.modelId),
+                    );
+                    setFanoutOpen(true);
+                  }}
+                >
+                  Fan out
+                </AgentComposerChip>
+              ) : null}
+              {onSpawnAgent ? (
+                <AgentPicker
+                  workspace={workspace}
+                  cwd={root}
+                  tabs={tabs}
+                  models={models}
+                  modelId={modelId}
+                  onSelectModel={onSelectModel}
+                  onOpenAgent={onOpenAgent}
+                  onActivateTab={onActivateTab}
+                  onSpawnAgent={onSpawnAgent}
+                  spawnPrompt={input}
+                  triggerLabel="Spin up"
+                  emphasis="agent"
+                  side="top"
+                  align="end"
+                />
+              ) : null}
+              <ContextChip usage={usage} />
+              {modelConfigOptions.map((option) =>
+                option.type === "boolean" ? (
+                  <ConfigToggle key={option.id} option={option} />
+                ) : (
+                  <ConfigSelect key={option.id} option={option} />
+                ),
+              )}
+              {thoughtOption ? <ConfigSelect option={thoughtOption} /> : null}
+              {modeOption ? <ConfigSelect option={modeOption} /> : null}
+              {showModeSelect && modeState ? (
+                <ModeSelect modeState={modeState} agent={agent} />
+              ) : null}
+              {otherOptions.map((option) =>
+                option.type === "boolean" ? (
+                  <ConfigToggle key={option.id} option={option} />
+                ) : (
+                  <ConfigSelect key={option.id} option={option} />
+                ),
+              )}
+            </>
+          }
+          send={
             <AgentComposerSendButton
               streaming={isStreaming}
               disabled={
@@ -2840,9 +3068,9 @@ function AcpComposer({
               }
               onClick={() => (isStreaming ? client.cancel() : void submit())}
             />
-          </>
-        }
-      />
+          }
+        />
+      </div>
       <Dialog open={fanoutOpen} onOpenChange={setFanoutOpen}>
         <DialogContent className="max-w-md">
           <DialogHeader>
@@ -2949,19 +3177,32 @@ function AcpPanelBody({
   const client = useAcpClient();
   const state = useAcpState();
   const bridgeSessionKey = useAcpSessionKey();
+  const profiles = usePreferencesStore((store) => store.agentProfiles);
+  const accountHolds = usePreferencesStore((store) => store.accountHolds);
+  const currentHold = profileId ? accountHolds[profileId] : undefined;
+  const lastLimitRef = useRef<string | null>(null);
+  const limitText =
+    state.lastStopError ??
+    (state.notice?.kind === "notice" ? state.notice.text : null) ??
+    state.rpcError;
+  useEffect(() => {
+    if (!profileId || !limitText || !isLimitError(limitText)) return;
+    if (lastLimitRef.current === limitText) return;
+    lastLimitRef.current = limitText;
+    void setAccountHold(profileId, holdFromLimit(limitText));
+  }, [limitText, profileId]);
 
   // A harness keeps the MCP header it was given, so a permission-mode change has
   // to be pushed into the live bridge grant or the tool surface would not narrow.
   const preferredPolicy =
     usePreferencesStore((s) => s.acpRuntimeMode[agent]) ?? DEFAULT_RUNTIME_MODE;
+  const modes = acpModeState(state);
   const planEnforcedByAgni =
     preferredPolicy === "plan" &&
-    resolveCompatibleRuntimeMode("plan", state.modeState).clientEnforced ===
-      true;
+    resolveCompatibleRuntimeMode("plan", modes).clientEnforced === true;
   const livePolicy = planEnforcedByAgni
     ? "plan"
-    : (runtimeModeForCurrent(state.currentMode, state.modeState) ??
-      preferredPolicy);
+    : (runtimeModeForCurrent(state.currentMode, modes) ?? preferredPolicy);
   useEffect(() => {
     void syncAgentBridgeMode(bridgeSessionKey, livePolicy);
   }, [bridgeSessionKey, livePolicy]);
@@ -3039,11 +3280,16 @@ function AcpPanelBody({
           (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""),
         )[0];
         if (!latest) return;
-        if (state.capabilities.sessionResume) {
-          await client.resumeSession(latest.sessionId);
-        } else if (state.capabilities.loadSession) {
-          await client.loadSession(latest.sessionId);
+        if (
+          !state.capabilities.loadSession &&
+          !state.capabilities.sessionResume
+        ) {
+          return;
         }
+        // `loadSession` picks `session/load` on v1 and `session/resume` with
+        // replay on v2, so the restored tab gets its transcript back. A bare
+        // resume synchronizes state without replaying history.
+        await client.loadSession(latest.sessionId);
       } catch {
         // Keep the fresh session the spawn already created.
       }
@@ -3066,9 +3312,10 @@ function AcpPanelBody({
     if (!resumeRequest || state.connection !== "ready") return;
     const taken = useResumeRequestStore.getState().take(agent, cwd);
     if (!taken) return;
-    if (state.capabilities.sessionResume) {
-      void runAcpAction(client, client.resumeSession(taken.sessionId));
-    } else if (state.capabilities.loadSession) {
+    if (
+      state.capabilities.loadSession ||
+      state.capabilities.sessionResume
+    ) {
       void runAcpAction(client, client.loadSession(taken.sessionId));
     } else {
       client.setLocal({
@@ -3114,6 +3361,143 @@ function AcpPanelBody({
     [items],
   );
   const turns = useMemo(() => groupTurns(timeline), [timeline]);
+
+  const postTurnCheck = usePreferencesStore((s) => s.postTurnCheck);
+  const checkStreaming = useRef(false);
+  const checkTurnRef = useRef<string | null>(null);
+  const checkBusy = useRef(false);
+  const turnModelRef = useRef<string | null>(null);
+  const healthTurnRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (state.isStreaming) turnModelRef.current = modelId;
+  }, [state.isStreaming, modelId]);
+
+  const streamingRef = useRef(state.isStreaming);
+  streamingRef.current = state.isStreaming;
+  const queueLengthRef = useRef(queue.items.length);
+  queueLengthRef.current = queue.items.length;
+  const lastTurn = turns[turns.length - 1];
+  const lastTurnId = lastTurn?.id ?? null;
+  type TurnUsage = {
+    tokens: number;
+    cost: number | null;
+    currency: string;
+  };
+  const [turnUsageById, setTurnUsageById] = useState<Record<string, TurnUsage>>(
+    {},
+  );
+  const usageRef = useRef(state.usage);
+  usageRef.current = state.usage;
+  const usageSnapshotRef = useRef(state.usage);
+  usageSnapshotRef.current = state.usage;
+  const usageStartRef = useRef<typeof state.usage>(null);
+  const usageTurnRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (state.isStreaming) {
+      usageStartRef.current = usageSnapshotRef.current;
+      usageTurnRef.current = lastTurnId;
+      return;
+    }
+    const turnId = usageTurnRef.current;
+    if (!turnId) return;
+    const timer = window.setTimeout(() => {
+      const start = usageStartRef.current;
+      const end = usageRef.current;
+      usageTurnRef.current = null;
+      if (!start || !end) return;
+      const tokens = Math.max(0, end.used - start.used);
+      const cost =
+        end.cost && start.cost && end.cost.currency === start.cost.currency
+          ? Math.max(0, end.cost.amount - start.cost.amount)
+          : null;
+      const currency = end.cost?.currency ?? start.cost?.currency ?? "USD";
+      if (tokens === 0 && (cost === null || cost === 0)) return;
+      setTurnUsageById((current) => {
+        const next = { ...current, [turnId]: { tokens, cost, currency } };
+        const keys = Object.keys(next);
+        if (keys.length > 50) delete next[keys[0] as string];
+        return next;
+      });
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [state.isStreaming, lastTurnId]);
+  const lastTurnStatus = useMemo(() => {
+    if (!lastTurn) return null;
+    const statuses = [...lastTurn.activity, ...lastTurn.exposed].flatMap(
+      (item) =>
+        item.kind === "tool"
+          ? [normalizeToolStatus(item.tool.status)]
+          : item.kind === "tool-run"
+            ? [item.status]
+            : [],
+    );
+    return lastTurn.answer === null ? "running" : turnStatus(statuses);
+  }, [lastTurn]);
+
+  useEffect(() => {
+    if (!lastTurnId || !lastTurnStatus) return;
+    const harnessError =
+      lastTurnStatus === "error" &&
+      isHarnessFailure(state.lastStopError ?? state.rpcError);
+    if (!harnessError && lastTurnStatus !== "success") return;
+    const model = turnModelRef.current ?? modelId;
+    if (!model) return;
+    const stamp = `${lastTurnId}:${lastTurnStatus}`;
+    if (healthTurnRef.current === stamp) return;
+    healthTurnRef.current = stamp;
+    const key = `${agent}:${model}`;
+    const current = usePreferencesStore.getState().modelHealth[key];
+    const next = nextModelHealth(current, !harnessError, Date.now());
+    if (next) void setModelHealth(key, next);
+    else if (current) void setModelHealth(key, null);
+  }, [
+    lastTurnId,
+    lastTurnStatus,
+    modelId,
+    agent,
+    state.lastStopError,
+    state.rpcError,
+  ]);
+  useEffect(() => {
+    if (state.isStreaming) {
+      checkStreaming.current = true;
+      return;
+    }
+    if (!checkStreaming.current || !lastTurnId) return;
+    if (lastTurnStatus === "running" || lastTurnStatus === null) return;
+    checkStreaming.current = false;
+    if (!postTurnCheck || !cwd || livePolicy === "plan") return;
+    if (checkBusy.current || checkTurnRef.current === lastTurnId) return;
+    if (queue.items.length > 0 || lastTurnStatus !== "success") return;
+    const sessionKey = `${agent}:${cwd}:${tabId ?? ""}`;
+    const manualAt = manualSendCount(sessionKey);
+    checkTurnRef.current = lastTurnId;
+    checkBusy.current = true;
+    void runTurnCheck(cwd, workspace)
+      .then((report) => {
+        if (!usePreferencesStore.getState().postTurnCheck) return;
+        if (streamingRef.current || queueLengthRef.current > 0) return;
+        if (manualSendCount(sessionKey) !== manualAt) return;
+        if (!shouldRepair(report, sessionKey)) return;
+        markRepaired(sessionKey);
+        queue.add(repairPrompt(report), "queue", []);
+      })
+      .catch(() => {})
+      .finally(() => {
+        checkBusy.current = false;
+      });
+  }, [
+    state.isStreaming,
+    lastTurnId,
+    lastTurnStatus,
+    postTurnCheck,
+    cwd,
+    workspace,
+    livePolicy,
+    queue,
+    agent,
+    tabId,
+  ]);
 
   // Changed files are grouped by turn in `acpTurnFiles`, keyed by the sequence of
   // the message that opened the turn. The turn card uses its own id, so map by
@@ -3497,6 +3881,7 @@ function AcpPanelBody({
           <div className="space-y-5">
             {turns.map((turn, turnIndex) => {
               const files = turnFilesByTurnId.get(turn.id) ?? [];
+              const turnUsage = turnUsageById[turn.id];
               const isLastTurn = turnIndex === turns.length - 1;
               const queued = isLastTurn ? queue.items : [];
               const statuses = [...turn.activity, ...turn.exposed].flatMap(
@@ -3518,7 +3903,7 @@ function AcpPanelBody({
                   state.messages[state.messages.length - 1]?.id;
 
               return (
-                <div key={turn.id} className="space-y-2">
+                <div key={turn.id} className="space-y-3">
                   {turn.user ? (
                     <div data-thread-item={turn.user.id}>
                       <Message
@@ -3605,14 +3990,36 @@ function AcpPanelBody({
                       ) : null
                     }
                     footer={
-                      files.length > 0 ? (
+                      files.length > 0 || turnUsage ? (
                         <div className="flex items-end gap-2">
                           <div className="min-w-0 flex-1">
-                            <AgentChangedFilesCard
-                              files={files}
-                              onOpenDiff={onOpenDiff}
-                            />
+                            {files.length > 0 ? (
+                              <AgentChangedFilesCard
+                                files={files}
+                                onOpenDiff={onOpenDiff}
+                              />
+                            ) : null}
                           </div>
+                          {turnUsage ? (
+                            <span
+                              className="mb-1 shrink-0 font-mono text-[10px] tabular-nums text-muted-foreground/80"
+                              title="This turn's context growth, and cost when the harness reports it"
+                            >
+                              {[
+                                turnUsage.tokens > 0
+                                  ? `+${formatCount(turnUsage.tokens)} tokens`
+                                  : null,
+                                turnUsage.cost
+                                  ? formatCost(
+                                      turnUsage.cost,
+                                      turnUsage.currency,
+                                    )
+                                  : null,
+                              ]
+                                .filter(Boolean)
+                                .join(" · ")}
+                            </span>
+                          ) : null}
                           {runAvailable && onRunProject ? (
                             <button
                               type="button"
@@ -3642,6 +4049,49 @@ function AcpPanelBody({
       <ElicitationPrompt />
       <ApprovalBar />
       <PlanList />
+      {isHeld(currentHold) && currentHold ? (
+        <div className="mx-4 mb-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2">
+          <div className="flex flex-wrap items-center gap-2 text-[11px]">
+            <span className="font-medium text-amber-600 dark:text-amber-400">
+              This account hit its limit. Held until{" "}
+              {holdLabel(currentHold.until)}.
+            </span>
+            <span className="flex-1" />
+            {profiles
+              .filter(
+                (profile) =>
+                  profile.enabled &&
+                  profile.agent === agent &&
+                  profile.id !== profileId &&
+                  !isHeld(accountHolds[profile.id]),
+              )
+              .map((profile) => (
+                <Button
+                  key={profile.id}
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-7 text-[10.5px]"
+                  onClick={() =>
+                    useContinueIntentStore.getState().stage({
+                      agent,
+                      cwd,
+                      workspace,
+                      profileId: profile.id,
+                      title: `Continue on ${profile.label}`,
+                      prompt: continuePrompt(profile.label, state.messages),
+                    })
+                  }
+                >
+                  Continue on {profile.label}
+                </Button>
+              ))}
+          </div>
+          <p className="mt-1 line-clamp-2 text-[10px] text-muted-foreground">
+            {currentHold.reason}
+          </p>
+        </div>
+      ) : null}
       <AcpComposer
         agent={agent}
         root={cwd}
@@ -3691,6 +4141,10 @@ export function AcpPanel(props: Props) {
   const profileDefaults = usePreferencesStore(
     (state) => state.agentDefaultProfile,
   );
+  const providerKeys = usePreferencesStore((state) => state.providerKeys);
+  const providerEnv = usePreferencesStore((state) => state.providerEnv);
+  const globalEnv = usePreferencesStore((state) => state.globalEnv);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: providerEnv/providerKeys are read through the store inside agentSessionConfig
   const config = useMemo<AcpSessionConfig>(
     () =>
       agentSessionConfig({
@@ -3709,6 +4163,9 @@ export function AcpPanel(props: Props) {
       installed,
       profileDefaults,
       profiles,
+      globalEnv,
+      providerEnv,
+      providerKeys,
       props.agent,
       props.cwd,
       props.initialModel,

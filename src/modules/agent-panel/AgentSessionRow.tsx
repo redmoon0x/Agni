@@ -1,6 +1,7 @@
 import {
   Cancel01Icon,
   Copy01Icon,
+  LayoutTwoColumnIcon,
   PinIcon,
   PinOffIcon,
 } from "@hugeicons/core-free-icons";
@@ -28,6 +29,9 @@ type Props = {
   title: string;
   onActivate: () => void;
   onClose: () => void;
+  /** Shown beside the active thread. */
+  tiled: boolean;
+  onToggleTile: () => void;
   /** Opens a sibling thread rooted in a freshly created worktree. */
   onNewThreadAtPath: (tab: AgentTab, path: string) => void;
 };
@@ -39,6 +43,8 @@ export function AgentSessionRow({
   title,
   onActivate,
   onClose,
+  tiled,
+  onToggleTile,
   onNewThreadAtPath,
 }: Props) {
   const profiles = usePreferencesStore((state) => state.agentProfiles);
@@ -128,7 +134,7 @@ export function AgentSessionRow({
   return (
     <div
       className={cn(
-        "group relative flex items-start gap-2 rounded-lg border py-1.5 pr-1 pl-2 transition-colors",
+        "panda-thread-row group relative flex items-start gap-2 rounded-lg border py-1.5 pr-1 pl-2 transition-colors",
         active
           ? "border-primary/30 bg-primary/[0.08]"
           : "border-transparent hover:bg-foreground/[0.035]",
@@ -282,6 +288,26 @@ export function AgentSessionRow({
       )}
       {!renaming ? (
         <span className="mt-0.5 flex shrink-0 items-center gap-0.5">
+          <button
+            type="button"
+            onClick={onToggleTile}
+            aria-label={
+              tiled ? `Close ${label} side view` : `Open ${label} beside`
+            }
+            title={tiled ? "Close side view" : "Open beside"}
+            className={cn(
+              "grid size-5 place-items-center rounded text-muted-foreground transition-opacity hover:bg-foreground/[0.08] hover:text-foreground focus-visible:opacity-100",
+              tiled
+                ? "text-primary opacity-80"
+                : "opacity-0 group-hover:opacity-70",
+            )}
+          >
+            <HugeiconsIcon
+              icon={LayoutTwoColumnIcon}
+              size={10}
+              strokeWidth={2}
+            />
+          </button>
           {tab.cwd ? (
             <button
               type="button"

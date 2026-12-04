@@ -22,7 +22,7 @@ All four installed harnesses connected, authenticated, and listed tools.
 | Harness | Launch | session/new | MCP calls observed | Advertises `mcpCapabilities.http` |
 |---|---|---|---|---|
 | commandcode | `commandcode acp` | ok | `initialize`, `notifications/initialized`, `tools/list` | true |
-| claude | `npx -y @zed-industries/claude-code-acp` | ok | same | true |
+| claude | `npx -y @agentclientprotocol/claude-agent-acp` | ok | same | true |
 | hermes | `hermes acp` | ok | same | **not advertised** |
 | omp | `omp acp` | ok | same | true |
 

@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { appendUserPrompt } from "@/modules/acp-agent/acpState";
 import {
-  INITIAL_ACP_STORE,
-  reduceAcpFrame,
   type AcpFrame,
   type AcpStore,
+  INITIAL_ACP_STORE,
+  reduceAcpFrame,
 } from "@/modules/acp-agent/projector";
 import type { AcpElicitationRequest } from "@/modules/acp-agent/types";
 
@@ -136,16 +136,51 @@ describe("reduceAcpFrame setup", () => {
       step: "session/new",
       result: {
         sessionId: "s1",
-        modes: { currentModeId: "ask", availableModes: [{ id: "ask", name: "Ask" }] },
+        modes: {
+          currentModeId: "ask",
+          availableModes: [{ id: "ask", name: "Ask" }],
+        },
         availableCommands: [{ name: "review" }],
       },
-      sessionConfig: { agent: "opencode", cwd: "/repo", workspace: { kind: "local" } },
+      sessionConfig: {
+        agent: "opencode",
+        cwd: "/repo",
+        workspace: { kind: "local" },
+      },
     });
     expect(next.connection).toBe("ready");
     expect(next.sessionId).toBe("s1");
     expect(next.currentMode).toBe("ask");
     expect(next.commands.map((command) => command.name)).toEqual(["review"]);
     expect(next.sessionConfig?.cwd).toBe("/repo");
+  });
+
+  it("normalizes a v2 mode config option into mode state", () => {
+    const next = reduceAcpFrame(store(), {
+      kind: "setup",
+      step: "session/new",
+      result: {
+        sessionId: "s1",
+        configOptions: [
+          {
+            configId: "mode",
+            name: "Mode",
+            category: "mode",
+            type: "select",
+            currentValue: "plan",
+            options: [
+              { value: "default", name: "Manual" },
+              { value: "plan", name: "Plan" },
+            ],
+          },
+        ],
+      },
+    });
+    expect(next.currentMode).toBe("plan");
+    expect(next.modeState?.availableModes.map((mode) => mode.id)).toEqual([
+      "default",
+      "plan",
+    ]);
   });
 
   it("merges session/resume and keeps catalogs the agent did not resend", () => {
@@ -215,10 +250,10 @@ describe("reduceAcpFrame transport", () => {
   });
 
   it("uses the diagnostic as the exit explanation when present", () => {
-    const next = reduceAcpFrame(
-      store({ diagnostic: "missing binary" }),
-      { kind: "exit", code: 1 },
-    );
+    const next = reduceAcpFrame(store({ diagnostic: "missing binary" }), {
+      kind: "exit",
+      code: 1,
+    });
     expect(next.connection).toBe("exited");
     expect(next.processError).toBe("missing binary");
   });

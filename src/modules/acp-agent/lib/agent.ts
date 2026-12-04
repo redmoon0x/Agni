@@ -63,12 +63,14 @@ export const ACP_AGENTS = {
     flavor: {},
   },
   claude: {
-    // Claude Code has no native ACP mode; Zed's adapter bridges it over npx.
-    // Availability is probed on the `claude` CLI, not on npx.
+    // Claude Code has no native ACP mode; the ACP org's adapter bridges it over
+    // npx. Availability is probed on the `claude` CLI, not on npx. The package
+    // was renamed from `@zed-industries/claude-code-acp`, which is deprecated and
+    // pinned an old Claude Agent SDK (stale model catalog, stale session list).
     id: "claude",
     label: "Claude Code",
     program: "npx",
-    args: ["-y", "@zed-industries/claude-code-acp"],
+    args: ["-y", "@agentclientprotocol/claude-agent-acp"],
     probeProgram: "claude",
     flavor: {},
   },
@@ -87,6 +89,54 @@ export const ACP_AGENTS = {
     program: "omp",
     args: ["acp"],
     probeProgram: "omp",
+    flavor: {},
+  },
+  cline: {
+    id: "cline",
+    label: "Cline",
+    program: "cline",
+    args: ["--acp"],
+    probeProgram: "cline",
+    flavor: {},
+  },
+  cursor: {
+    id: "cursor",
+    label: "Cursor CLI",
+    program: "cursor-agent",
+    args: ["acp"],
+    probeProgram: "cursor-agent",
+    flavor: {},
+  },
+  devin: {
+    id: "devin",
+    label: "Devin CLI",
+    program: "devin",
+    args: ["acp"],
+    probeProgram: "devin",
+    flavor: {},
+  },
+  "github-copilot": {
+    id: "github-copilot",
+    label: "GitHub Copilot CLI",
+    program: "copilot",
+    args: ["--no-auto-update", "--acp", "--stdio"],
+    probeProgram: "copilot",
+    flavor: {},
+  },
+  deepseek: {
+    id: "deepseek",
+    label: "DeepSeek",
+    program: "dsh",
+    args: ["--profile", "acp"],
+    probeProgram: "dsh",
+    flavor: {},
+  },
+  grok: {
+    id: "grok",
+    label: "Grok Build",
+    program: "grok",
+    args: ["--no-auto-update", "agent", "stdio"],
+    probeProgram: "grok",
     flavor: {},
   },
 } as const satisfies Record<string, AcpAgentDescriptor>;

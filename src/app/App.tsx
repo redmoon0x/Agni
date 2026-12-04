@@ -31,8 +31,14 @@ import {
   useAgentTabStatus,
 } from "@/modules/agent-panel/lib/agentTabStatus";
 import { agentLabel } from "@/modules/agent-panel/lib/installedAgents";
+import { pickPoolProfile } from "@/modules/agent-panel/lib/accountLimit";
+import { useContinueIntentStore } from "@/modules/agent-panel/lib/continueIntent";
 import { requestAgentPicker } from "@/modules/agent-panel/lib/pickerIntent";
 import { defaultProfileFor } from "@/modules/agent-panel/lib/profile";
+import {
+  cwdInProject,
+  threadIdForRoot,
+} from "@/modules/agent-panel/lib/projectScope";
 import { useResumeRequestStore } from "@/modules/agent-panel/lib/resumeIntent";
 import { useThreadUiStore } from "@/modules/agent-panel/lib/threadUiStore";
 import { btwPrompt, btwTitle } from "@/modules/agent-ui/lib/btw";
@@ -63,7 +69,11 @@ import { PetOverlayBridge } from "@/modules/pi-agent/PetOverlayBridge";
 import { stopPi } from "@/modules/pi-agent/store";
 import type { PreviewPaneHandle } from "@/modules/preview";
 import { usePreviewAnnotateDraftStore } from "@/modules/preview-annotate";
-import { projectsForWorkspace, resolveActiveProject } from "@/modules/projects";
+import {
+  findProjectForCwd,
+  projectsForWorkspace,
+  resolveActiveProject,
+} from "@/modules/projects";
 import { openProject, setActiveProject } from "@/modules/projects/actions";
 import { RunControl, runCommandLine, useRunConfig } from "@/modules/run";
 import { waitForPreview } from "@/modules/run/lib/previewReady";
@@ -98,6 +108,7 @@ import {
   SourceControlPanel,
   useSourceControlContext,
 } from "@/modules/source-control";
+import { worktreeRepoRoot } from "@/modules/source-control/lib/worktree";
 import { StatusBar } from "@/modules/statusbar";
 import { useTabs, useWindowTitle, useWorkspaceCwd } from "@/modules/tabs";
 import type { AgentTab } from "@/modules/tabs/lib/useTabs";
@@ -137,6 +148,32 @@ import { WorkspaceSurface } from "./components/WorkspaceSurface";
 import { useTabCloseGuards } from "./hooks/useTabCloseGuards";
 import { useWorkspaceSwitcher } from "./hooks/useWorkspaceSwitcher";
 
+const AGENT_TILE_LIMIT = 4;
+const AGENT_TILES_KEY = "agni:agent-tiles:v1";
+
+function readAgentTileKeys(): string[] {
+  try {
+    const parsed: unknown = JSON.parse(
+      localStorage.getItem(AGENT_TILES_KEY) ?? "[]",
+    );
+    return Array.isArray(parsed)
+      ? parsed
+          .filter((key): key is string => typeof key === "string")
+          .slice(0, AGENT_TILE_LIMIT)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveAgentTileKeys(keys: readonly string[]): void {
+  try {
+    localStorage.setItem(AGENT_TILES_KEY, JSON.stringify(keys));
+  } catch {
+    // Tiling still works for this session.
+  }
+}
+
 export default function App() {
   const {
     tabs,
@@ -173,13 +210,6 @@ export default function App() {
   );
   const { dockRef, dockOpen, toggleDock, openDock, handleDockResize } =
     useTerminalDockPanel(true);
-
-  // Settings is a separate webview: it asks this window to host sign-in
-  // terminals. The opener makes sure the dock is expanded before writing.
-  useEffect(() => {
-    registerTerminalDockOpener(openDock);
-    return () => registerTerminalDockOpener(null);
-  }, [openDock]);
 
   useEffect(() => {
     let unlisten: (() => void) | undefined;
@@ -296,9 +326,28 @@ export default function App() {
     [tabs],
   );
   const [activeAgentTabId, setActiveAgentTabId] = useState<number | null>(null);
+  const [agentTileKeys, setAgentTileKeys] =
+    useState<string[]>(readAgentTileKeys);
   const [restoredTabIds, setRestoredTabIds] = useState<ReadonlySet<number>>(
     () => new Set(),
   );
+  const newThreadSeq = useRef(0);
+
+  useEffect(() => {
+    saveAgentTileKeys(agentTileKeys);
+  }, [agentTileKeys]);
+
+  useEffect(() => {
+    // Restore runs after the first paint; an empty tab list is not a reason to
+    // forget the keys the restore is about to match.
+    if (agentTabs.length === 0) return;
+    setAgentTileKeys((current) => {
+      const next = current.filter((key) =>
+        agentTabs.some((tab) => tab.key === key),
+      );
+      return next.length === current.length ? current : next;
+    });
+  }, [agentTabs]);
   const agentProfiles = usePreferencesStore((s) => s.agentProfiles);
   const agentProfileDefaults = usePreferencesStore(
     (s) => s.agentDefaultProfile,
@@ -348,6 +397,22 @@ export default function App() {
     launchCwd ?? home,
   );
 
+  // A thread is pinned to its folder. When the active project changes, move the
+  // panel onto a thread from that project (or the start surface): never leave it
+  // on one whose agent would keep working in the folder the user just left.
+  const lastActiveProjectRef = useRef<string | null>(null);
+  useEffect(() => {
+    const nextId = activeProject?.id ?? null;
+    if (nextId === lastActiveProjectRef.current) return;
+    lastActiveProjectRef.current = nextId;
+    if (!activeProject) return;
+    const current = agentTabs.find((tab) => tab.id === activeAgentTabId);
+    if (current && cwdInProject(current.cwd, activeProject.root)) {
+      return;
+    }
+    setActiveAgentTabId(threadIdForRoot(agentTabs, activeProject.root));
+  }, [activeProject, activeAgentTabId, agentTabs]);
+
   // A persisted active project can belong to another workspace. Apply it once
   // before restoring tabs and sessions, so every path-scoped call uses the
   // environment the project's root actually lives in.
@@ -361,12 +426,7 @@ export default function App() {
     ) {
       void switchWorkspace(activeProject.workspace);
     }
-  }, [
-    preferencesHydrated,
-    activeProject,
-    workspaceEnv,
-    switchWorkspace,
-  ]);
+  }, [preferencesHydrated, activeProject, workspaceEnv, switchWorkspace]);
 
   const handleSelectProject = useCallback(
     async (id: string) => {
@@ -396,7 +456,8 @@ export default function App() {
 
   const workspaceMatchesProject =
     !activeProject ||
-    workspaceScopeKey(activeProject.workspace) === workspaceScopeKey(workspaceEnv);
+    workspaceScopeKey(activeProject.workspace) ===
+      workspaceScopeKey(workspaceEnv);
 
   const handleNewAgentTab = useCallback(
     (spec: Parameters<typeof newAgentTab>[0]) => {
@@ -409,9 +470,22 @@ export default function App() {
           return existing.id;
         }
       }
+      const preferences = usePreferencesStore.getState();
+      const pooled =
+        !spec.profileId && preferences.accountPool[spec.agent] === true
+          ? pickPoolProfile(
+              agentProfiles,
+              spec.agent,
+              preferences.accountHolds,
+              Date.now(),
+              agentProfileDefaults[spec.agent],
+              preferences.accountUsage,
+            )
+          : null;
       const profile = spec.profileId
         ? (agentProfiles.find((entry) => entry.id === spec.profileId) ?? null)
-        : defaultProfileFor(agentProfiles, spec.agent, agentProfileDefaults);
+        : (pooled ??
+          defaultProfileFor(agentProfiles, spec.agent, agentProfileDefaults));
       const id = newAgentTab({
         ...spec,
         focus: false,
@@ -431,6 +505,21 @@ export default function App() {
       openRightPanel,
     ],
   );
+
+  const continueIntent = useContinueIntentStore((state) => state.pending);
+  useEffect(() => {
+    if (!continueIntent) return;
+    const intent = useContinueIntentStore.getState().take();
+    if (!intent) return;
+    handleNewAgentTab({
+      agent: intent.agent,
+      cwd: intent.cwd,
+      workspace: intent.workspace,
+      profileId: intent.profileId,
+      initialPrompt: intent.prompt,
+      title: intent.title,
+    });
+  }, [continueIntent, handleNewAgentTab]);
 
   const openWorktreeThread = useCallback(
     (tab: AgentTab, path: string) => {
@@ -491,6 +580,19 @@ export default function App() {
     openRightPanel();
   }, [agentFocus, openRightPanel]);
 
+  /** Open the dock from any surface: focus mode must yield to the workspace. */
+  const openDockVisible = useCallback(() => {
+    revealWorkspace();
+    openDock();
+  }, [revealWorkspace, openDock]);
+
+  // Settings is a separate webview: it asks this window to host sign-in
+  // terminals. The opener makes sure the dock is visible before writing.
+  useEffect(() => {
+    registerTerminalDockOpener(openDockVisible);
+    return () => registerTerminalDockOpener(null);
+  }, [openDockVisible]);
+
   const toggleAgentLayout = useCallback(() => {
     const next: AgentPanelMode = agentFocus ? "dock" : "focus";
     usePreferencesStore.setState({ agentPanelMode: next });
@@ -499,10 +601,36 @@ export default function App() {
   }, [agentFocus, openRightPanel]);
 
   const onNewAgent = useCallback(() => {
-    // The panel owns harness and model selection; just reveal it and open its picker.
-    openRightPanel();
-    requestAgentPicker();
-  }, [openRightPanel]);
+    // With a thread open, New thread repeats it in the same folder. Without one,
+    // the picker chooses the harness for the first thread.
+    const current =
+      agentTabs.find((tab) => tab.id === activeAgentTabId) ?? null;
+    if (!current) {
+      openRightPanel();
+      requestAgentPicker();
+      return;
+    }
+    if (current.agent === "pi") {
+      toast(
+        "Pi runs one global session; pick another harness for a second thread.",
+      );
+      return;
+    }
+    if (agentTabs.length >= MAX_AGENT_SESSIONS) {
+      toast(`Close a thread first; ${MAX_AGENT_SESSIONS} is the limit.`);
+      return;
+    }
+    newThreadSeq.current += 1;
+    handleNewAgentTab({
+      agent: current.agent,
+      cwd: current.cwd,
+      workspace: current.workspace,
+      profileId: current.profileId ?? null,
+      initialModel: current.initialModel ?? null,
+      variant: `thread:${Date.now().toString(36)}-${newThreadSeq.current}`,
+      title: agentLabel(current.agent),
+    });
+  }, [activeAgentTabId, agentTabs, handleNewAgentTab, openRightPanel]);
 
   const openAgentFromSidebar = useCallback(
     (agent: AgentId, profileId?: string | null, modelId?: string | null) => {
@@ -559,12 +687,19 @@ export default function App() {
         void setAgentPanelAgent(tab.agent);
         // Record the visit for the sidebar's MRU order and relative time.
         useThreadUiStore.getState().markVisited(tab.key);
+        // Opening a thread brings its folder: the agent works where it says it does.
+        const owner =
+          findProjectForCwd(projects, tab.cwd) ??
+          findProjectForCwd(projects, worktreeRepoRoot(tab.cwd));
+        if (owner && owner.id !== activeProject?.id) {
+          void handleSelectProject(owner.id);
+        }
       }
       // Opening the session acknowledges its bell entry and unread badge.
       useAgentTabStatus.getState().clearUnread(id);
       useAgentStore.getState().finish(-id);
     },
-    [agentTabs, openRightPanel],
+    [agentTabs, activeProject, handleSelectProject, openRightPanel, projects],
   );
 
   const stopAgentSession = useCallback((tab: (typeof agentTabs)[number]) => {
@@ -625,11 +760,24 @@ export default function App() {
     [closeTab],
   );
 
+  const toggleAgentTile = useCallback((key: string) => {
+    setAgentTileKeys((current) =>
+      current.includes(key)
+        ? current.filter((entry) => entry !== key)
+        : current.length >= AGENT_TILE_LIMIT
+          ? current
+          : [...current, key],
+    );
+  }, []);
+
   const closeAgentTab = useCallback(
     (id: number) => {
       const tab = agentTabs.find((entry) => entry.id === id);
       const remaining = agentTabs.filter((entry) => entry.id !== id);
-      if (tab) stopAgentSession(tab);
+      if (tab) {
+        setAgentTileKeys((current) => current.filter((key) => key !== tab.key));
+        stopAgentSession(tab);
+      }
       if (tab && remaining.length === 0) closeRightPanel();
       disposeTab(id);
       setActiveAgentTabId((current) =>
@@ -672,9 +820,11 @@ export default function App() {
       return;
     }
     if (!agentTabs.some((tab) => tab.id === activeAgentTabId)) {
-      setActiveAgentTabId(agentTabs[agentTabs.length - 1].id);
+      setActiveAgentTabId(
+        threadIdForRoot(agentTabs, activeProject?.root ?? null),
+      );
     }
-  }, [activeAgentTabId, agentTabs]);
+  }, [activeAgentTabId, agentTabs, activeProject]);
 
   // Restore the agent sessions from the previous launch (once, after hydration).
   const restoredRef = useRef(false);
@@ -713,12 +863,24 @@ export default function App() {
     const activeIndex = records.findIndex(
       (record) => record.key === saved.activeKey,
     );
+    const savedIndex = activeIndex >= 0 ? activeIndex : records.length - 1;
+    const savedActive = records[savedIndex];
+    const root = activeProject?.root ?? null;
+    const restoredTabs = records.map((record, index) => ({
+      id: ids[index] as number,
+      cwd: record.cwd,
+    }));
+    // A restored thread from another project must not become the active one: the
+    // user's folder decides which agent they are talking to.
+    const keepSaved =
+      root === null ||
+      (savedActive?.cwd != null && cwdInProject(savedActive.cwd, root));
     setActiveAgentTabId(
-      ids[activeIndex >= 0 ? activeIndex : ids.length - 1] ?? null,
+      keepSaved
+        ? (restoredTabs[savedIndex]?.id ?? null)
+        : threadIdForRoot(restoredTabs, root),
     );
-    const activeRecord =
-      records[activeIndex >= 0 ? activeIndex : ids.length - 1];
-    if (activeRecord) void setAgentPanelAgent(activeRecord.agent);
+    if (savedActive) void setAgentPanelAgent(savedActive.agent);
     openRightPanel();
     revealThreadsView();
     if (dropped > 0) {
@@ -734,6 +896,7 @@ export default function App() {
     revealThreadsView,
     preferencesHydrated,
     workspaceMatchesProject,
+    activeProject,
   ]);
 
   // Persist open agent sessions so the panel comes back after a restart.
@@ -833,16 +996,16 @@ export default function App() {
 
   const sendCd = useCallback(
     (path: string) => {
-      openDock();
+      openDockVisible();
       writeToSession(dock.activeLeafId, `cd ${quoteShellArg(path)}\r`);
       terminalRefs.current.get(dock.activeLeafId)?.focus();
     },
-    [dock.activeLeafId, openDock],
+    [dock.activeLeafId, openDockVisible],
   );
 
   const cdInNewTab = useCallback(
     (path: string) => {
-      openDock();
+      openDockVisible();
       const leafId =
         dock.paneCount < MAX_DOCK_PANES
           ? dock.splitActive("row")
@@ -853,7 +1016,7 @@ export default function App() {
         terminalRefs.current.get(leafId)?.focus();
       }, 80);
     },
-    [dock, openDock],
+    [dock, openDockVisible],
   );
 
   const handleOpenFile = useCallback(
@@ -1255,13 +1418,14 @@ export default function App() {
 
   const splitDock = useCallback(
     (dir: "row" | "col") => {
+      revealWorkspace();
       if (!dockOpen) {
         openDock();
         return;
       }
       dock.splitActive(dir);
     },
-    [dockOpen, openDock, dock],
+    [dockOpen, openDock, dock, revealWorkspace],
   );
 
   const handleCloseTabOrPane = useCallback(() => {
@@ -1298,7 +1462,7 @@ export default function App() {
       "terminal.clear": () => {
         clearFocusedTerminal();
       },
-      "terminal.toggle": toggleDock,
+      "terminal.toggle": onToggleTerminal,
       "search.focus": () => searchInlineRef.current?.focus(),
       "shortcuts.open": () => setShortcutsOpen((v) => !v),
       "settings.open": () => void openSettingsWindow(),
@@ -1328,6 +1492,7 @@ export default function App() {
       dock,
       toggleSourceControl,
       toggleDock,
+      onToggleTerminal,
       toggleSidebar,
       toggleExplorerFocus,
       toggleSplitEditor,
@@ -1425,17 +1590,13 @@ export default function App() {
     (leafId: number) => {
       // Agent notifications use a negative leaf id; terminal ones are positive.
       if (leafId < 0) {
-        const tabId = -leafId;
-        setActiveAgentTabId(tabId);
-        openRightPanel();
-        useAgentTabStatus.getState().clearUnread(tabId);
-        useAgentStore.getState().finish(leafId);
+        activateAgentTab(-leafId);
         return;
       }
-      openDock();
+      openDockVisible();
       dock.focusPane(leafId);
     },
-    [openDock, dock, openRightPanel],
+    [activateAgentTab, openDockVisible, dock],
   );
 
   const handleDockLeafExit = useCallback(
@@ -1501,7 +1662,7 @@ export default function App() {
             closeActiveTabOrPane: handleCloseTabOrPane,
             nextTab: () => cycleTab(1),
             previousTab: () => cycleTab(-1),
-            toggleDock,
+            toggleDock: onToggleTerminal,
             splitPaneRight: () => splitDock("row"),
             splitPaneDown: () => splitDock("col"),
             focusNextPane: () => dock.focusNext(1),
@@ -1532,6 +1693,7 @@ export default function App() {
       handleCloseTabOrPane,
       cycleTab,
       toggleDock,
+      onToggleTerminal,
       splitDock,
       toggleSidebar,
       onNewAgent,
@@ -1543,6 +1705,8 @@ export default function App() {
       <AgentDock
         tabs={agentTabs}
         activeId={activeAgentTabId}
+        tiledKeys={agentTileKeys}
+        onToggleTile={toggleAgentTile}
         visible={agentSurface || rightPanelOpen}
         workspace={workspaceEnv}
         cwd={explorerRoot}
@@ -1568,7 +1732,7 @@ export default function App() {
   return (
     <ThemeProvider>
       <TooltipProvider>
-        <div className="relative flex h-screen flex-col overflow-hidden bg-background text-foreground">
+        <div className="panda-shell relative flex h-screen flex-col overflow-hidden bg-background text-foreground">
           {!zenMode && (
             <Header
               tabs={contentTabs}
@@ -1626,6 +1790,8 @@ export default function App() {
                           onActivateTab={activateAgentTab}
                           onSelectProject={handleSelectProject}
                           onCloseTab={closeAgentTab}
+                          tiledKeys={agentTileKeys}
+                          onToggleTile={toggleAgentTile}
                           onNewSession={onNewAgent}
                           onNewThreadAtPath={openWorktreeThread}
                           onResumeSession={resumeHistoricalSession}

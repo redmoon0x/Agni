@@ -67,6 +67,23 @@ pub fn secret_get(account: String) -> Result<String, String> {
     read_secret(&account)
 }
 
+/// Whether the app environment already supplies a harness credential. Only the
+/// presence crosses IPC, never the value.
+#[tauri::command]
+pub fn env_var_present(name: String) -> Result<bool, String> {
+    let bytes = name.as_bytes();
+    if bytes.is_empty()
+        || bytes.len() > 128
+        || !bytes
+            .iter()
+            .all(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
+        || bytes[0].is_ascii_digit()
+    {
+        return Err("The environment variable name is invalid".into());
+    }
+    Ok(std::env::var_os(&name).is_some())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

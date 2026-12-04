@@ -157,7 +157,17 @@ fn installed_programs(workspace: &WorkspaceEnv) -> BTreeSet<&'static str> {
 fn installed_locally() -> BTreeSet<&'static str> {
     probe_agents()
         .into_iter()
-        .filter(|(_, program)| crate::modules::proc::program_exists(program))
+        .filter(|(id, program)| {
+            if *id == "github-copilot" {
+                crate::modules::proc::find_program_excluding(
+                    program,
+                    crate::modules::proc::is_vscode_copilot_shim,
+                )
+                .is_some()
+            } else {
+                crate::modules::proc::program_exists(program)
+            }
+        })
         .map(|(_, program)| program)
         .collect()
 }
@@ -170,7 +180,11 @@ fn parse_probe_output(stdout: &str) -> BTreeSet<&'static str> {
     stdout
         .lines()
         .filter_map(|line| {
-            let name = line.trim().rsplit(['/', '\\']).next().unwrap_or("").trim();
+            let path = line.trim();
+            if crate::modules::proc::is_vscode_copilot_shim(std::path::Path::new(path)) {
+                return None;
+            }
+            let name = path.rsplit(['/', '\\']).next().unwrap_or("").trim();
             agents
                 .iter()
                 .find(|(_, program)| *program == name)
@@ -237,6 +251,13 @@ mod tests {
         assert!(found.contains("pi"));
         assert!(found.contains("kilo"));
         assert!(!found.contains("opencode"));
+    }
+
+    #[test]
+    fn probe_output_drops_the_vscode_copilot_shim() {
+        let shim = "/c/Users/me/AppData/Local/Programs/Microsoft VS Code/bin/copilot-shim/copilot";
+        assert!(!parse_probe_output(shim).contains("copilot"));
+        assert!(parse_probe_output("/usr/local/bin/copilot\n").contains("copilot"));
     }
 
     #[test]

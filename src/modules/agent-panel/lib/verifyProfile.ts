@@ -7,6 +7,7 @@ import type {
   AcpLaunchSpec,
   AcpSessionConfig,
 } from "@/modules/acp-agent/types";
+import { providerLaunchEnv } from "@/modules/agent-panel/lib/providerCredentials";
 import { LOCAL_WORKSPACE } from "@/modules/workspace";
 import {
   type AgentProfile,
@@ -58,7 +59,7 @@ export function profileAcpConfig(
     workspace: LOCAL_WORKSPACE,
     launch: resolvedLaunch ?? undefined,
     profileId: profile.id,
-    profileEnv: profileEnvWire(profile),
+    profileEnv: providerLaunchEnv(profile.agent, profileEnvWire(profile)),
     profileArgs: profileExtraArgs(profile),
     profileEnvError: managedProfileEnvError(profile),
   };

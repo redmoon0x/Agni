@@ -1,6 +1,8 @@
 import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { LazyStore } from "@tauri-apps/plugin-store";
 import { isAcpAgentId } from "@/modules/acp-agent/lib/agent";
+import type { AccountHold } from "@/modules/agent-panel/lib/accountLimit";
+import type { ModelHealthEntry } from "@/modules/agent-panel/lib/modelHealth";
 import {
   type AgniRuntimeMode,
   parseAgniRuntimeMode,
@@ -91,6 +93,220 @@ function parseRuntimeModeMap(value: unknown): Record<string, AgniRuntimeMode> {
   return out;
 }
 
+export type AccountUsageSnapshot = {
+  checkedAt: number;
+  status: string;
+  message: string | null;
+  plan: string | null;
+  windows: {
+    label: string;
+    usedPercent: number;
+    resetsAt: string | null;
+  }[];
+};
+
+export type ProviderKeyRecord = {
+  /** The variable the key is injected as. */
+  env: string;
+  /** Keychain account; derived from the agent and the variable. */
+  account: string;
+};
+
+export type ProviderEnvRecord = {
+  /** The variable name the agent receives. */
+  name: string;
+  /** Keychain account; derived from the agent and the name. */
+  account: string;
+};
+
+const PROVIDER_ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/** Only a record whose account matches agent + env can point the spawn path at a secret. */
+function parseProviderKeys(value: unknown): Record<string, ProviderKeyRecord> {
+  if (typeof value !== "object" || value === null) return {};
+  const out: Record<string, ProviderKeyRecord> = {};
+  for (const [agent, entry] of Object.entries(value)) {
+    if (typeof entry !== "object" || entry === null) continue;
+    const env = (entry as { env?: unknown }).env;
+    const account = (entry as { account?: unknown }).account;
+    if (typeof env !== "string" || !PROVIDER_ENV_NAME.test(env)) continue;
+    if (account !== `provider:${agent}:${env}`) continue;
+    out[agent] = { env, account };
+  }
+  return out;
+}
+
+/** Provider-scoped variables, each a keychain reference; values never reach settings. */
+function parseProviderEnv(value: unknown): Record<string, ProviderEnvRecord[]> {
+  if (typeof value !== "object" || value === null) return {};
+  const out: Record<string, ProviderEnvRecord[]> = {};
+  for (const [agent, entries] of Object.entries(value)) {
+    if (!Array.isArray(entries)) continue;
+    const vars: ProviderEnvRecord[] = [];
+    for (const entry of entries) {
+      if (typeof entry !== "object" || entry === null) continue;
+      const name = (entry as { name?: unknown }).name;
+      const account = (entry as { account?: unknown }).account;
+      if (typeof name !== "string" || !PROVIDER_ENV_NAME.test(name)) continue;
+      if (account !== `provider-env:${agent}:${name}`) continue;
+      if (vars.some((variable) => variable.name === name)) continue;
+      vars.push({ name, account });
+      if (vars.length >= 32) break;
+    }
+    if (vars.length > 0) out[agent] = vars;
+  }
+  return out;
+}
+
+function parseGlobalEnv(value: unknown): ProviderEnvRecord[] {
+  if (!Array.isArray(value)) return [];
+  const vars: ProviderEnvRecord[] = [];
+  for (const entry of value) {
+    if (typeof entry !== "object" || entry === null) continue;
+    const name = (entry as { name?: unknown }).name;
+    const account = (entry as { account?: unknown }).account;
+    if (typeof name !== "string" || !PROVIDER_ENV_NAME.test(name)) continue;
+    if (account !== `global-env:${name}`) continue;
+    if (vars.some((variable) => variable.name === name)) continue;
+    vars.push({ name, account });
+    if (vars.length >= 32) break;
+  }
+  return vars;
+}
+
+function parseAccountPool(value: unknown): Record<string, boolean> {
+  if (typeof value !== "object" || value === null) return {};
+  const out: Record<string, boolean> = {};
+  for (const [agent, enabled] of Object.entries(value)) {
+    if (enabled === true) out[agent] = true;
+  }
+  return out;
+}
+
+function parseAccountHolds(
+  value: unknown,
+  now = Date.now(),
+): Record<string, AccountHold> {
+  if (typeof value !== "object" || value === null) return {};
+  const out: Record<string, AccountHold> = {};
+  for (const [profileId, entry] of Object.entries(value)) {
+    if (typeof entry !== "object" || entry === null) continue;
+    const until = (entry as { until?: unknown }).until;
+    const reason = (entry as { reason?: unknown }).reason;
+    if (typeof until !== "number" || !Number.isFinite(until) || until <= now) {
+      continue;
+    }
+    if (typeof reason !== "string") continue;
+    out[profileId] = { until, reason: reason.slice(0, 500) };
+    if (Object.keys(out).length >= 64) break;
+  }
+  return out;
+}
+
+function parseAccountUsage(
+  value: unknown,
+  now = Date.now(),
+): Record<string, AccountUsageSnapshot> {
+  if (typeof value !== "object" || value === null) return {};
+  const out: Record<string, AccountUsageSnapshot> = {};
+  for (const [profileId, entry] of Object.entries(value)) {
+    if (typeof entry !== "object" || entry === null) continue;
+    const record = entry as Record<string, unknown>;
+    const checkedAt = record.checkedAt;
+    const status = record.status;
+    const plan = record.plan;
+    const message = record.message;
+    const windows = record.windows;
+    if (
+      typeof checkedAt !== "number" ||
+      !Number.isFinite(checkedAt) ||
+      checkedAt <= now - 86_400_000 ||
+      typeof status !== "string" ||
+      status.length === 0 ||
+      status.length > 32 ||
+      !Array.isArray(windows)
+    ) {
+      continue;
+    }
+    const parsedWindows = windows.flatMap((window) => {
+      if (typeof window !== "object" || window === null) return [];
+      const item = window as Record<string, unknown>;
+      const label = item.label;
+      const usedPercent = item.usedPercent;
+      const resetsAt = item.resetsAt;
+      if (
+        typeof label !== "string" ||
+        label.length === 0 ||
+        label.length > 64
+      ) {
+        return [];
+      }
+      if (
+        typeof usedPercent !== "number" ||
+        !Number.isFinite(usedPercent) ||
+        usedPercent < 0 ||
+        usedPercent > 100
+      ) {
+        return [];
+      }
+      if (
+        resetsAt !== null &&
+        (typeof resetsAt !== "string" || resetsAt.length > 40)
+      ) {
+        return [];
+      }
+      return [
+        {
+          label,
+          usedPercent,
+          resetsAt: typeof resetsAt === "string" ? resetsAt : null,
+        },
+      ];
+    });
+    out[profileId] = {
+      checkedAt,
+      status,
+      message: typeof message === "string" ? message.slice(0, 500) : null,
+      plan: typeof plan === "string" ? plan.slice(0, 64) : null,
+      windows: parsedWindows.slice(0, 16),
+    };
+    if (Object.keys(out).length >= 64) break;
+  }
+  return out;
+}
+
+function parseModelHealth(
+  value: unknown,
+  now = Date.now(),
+): Record<string, ModelHealthEntry> {
+  if (typeof value !== "object" || value === null) return {};
+  const out: Record<string, ModelHealthEntry> = {};
+  for (const [key, entry] of Object.entries(value)) {
+    if (typeof entry !== "object" || entry === null) continue;
+    const record = entry as Record<string, unknown>;
+    const failures = record.failures;
+    const pausedUntil = record.pausedUntil;
+    const lastFailureAt = record.lastFailureAt;
+    if (
+      typeof failures !== "number" ||
+      !Number.isInteger(failures) ||
+      failures < 0 ||
+      failures > 100 ||
+      typeof pausedUntil !== "number" ||
+      !Number.isFinite(pausedUntil) ||
+      pausedUntil < 0 ||
+      typeof lastFailureAt !== "number" ||
+      !Number.isFinite(lastFailureAt)
+    ) {
+      continue;
+    }
+    if (pausedUntil <= now && lastFailureAt < now - 7 * 86_400_000) continue;
+    out[key] = { failures, pausedUntil, lastFailureAt };
+    if (Object.keys(out).length >= 64) break;
+  }
+  return out;
+}
+
 function parseStringMap(value: unknown): Record<string, string> {
   if (typeof value !== "object" || value === null) return {};
   const out: Record<string, string> = {};
@@ -143,6 +359,20 @@ export type Preferences = {
   agentProfiles: AgentProfile[];
   /** Default profile id per agent. */
   agentDefaultProfile: Record<string, string>;
+  /** Provider-wide API key reference per agent. The value lives in the keychain. */
+  providerKeys: Record<string, ProviderKeyRecord>;
+  /** Provider-wide environment variables, also keychain references. */
+  providerEnv: Record<string, ProviderEnvRecord[]>;
+  /** Variables added to every ACP harness, also keychain references. */
+  globalEnv: ProviderEnvRecord[];
+  /** Per-agent account pooling for new threads. */
+  accountPool: Record<string, boolean>;
+  /** Current limit holds by profile id; expired entries are dropped on load. */
+  accountHolds: Record<string, AccountHold>;
+  /** Last read of each Claude account's usage windows; current values only. */
+  accountUsage: Record<string, AccountUsageSnapshot>;
+  /** Consecutive harness failures and pauses per agent:model. */
+  modelHealth: Record<string, ModelHealthEntry>;
   /** Open agent sessions, restored on launch. */
   agentSessions: AgentSessionsPref;
   /** Last model catalog reported per harness account (`agent:profileId`). */
@@ -153,6 +383,8 @@ export type Preferences = {
   agentPanelMode: AgentPanelMode;
   promptSounds: PromptSoundPref;
   promptHistoryEnabled: boolean;
+  /** Run the checkout's own fast check after a clean turn. */
+  postTurnCheck: boolean;
   /** Expose Agni to agents it launches as MCP tools (`agni_*`). */
   agentBridgeTools: boolean;
 };
@@ -191,12 +423,20 @@ const KEY_ACP_RUNTIME_MODE = "acpRuntimeMode";
 const KEY_INSTALLED_ACP_AGENTS = "installedAcpAgents";
 const KEY_AGENT_PROFILES = "agentProfiles";
 const KEY_AGENT_DEFAULT_PROFILE = "agentDefaultProfile";
+const KEY_PROVIDER_KEYS = "providerKeys";
+const KEY_PROVIDER_ENV = "providerEnv";
+const KEY_GLOBAL_ENV = "globalEnv";
+const KEY_ACCOUNT_POOL = "accountPool";
+const KEY_ACCOUNT_HOLDS = "accountHolds";
+const KEY_ACCOUNT_USAGE = "accountUsage";
+const KEY_MODEL_HEALTH = "modelHealth";
 const KEY_AGENT_SESSIONS = "agentSessions";
 const KEY_AGENT_MODEL_CATALOG = "agentModelCatalog";
 const KEY_AGENT_MODEL = "agentModel";
 const KEY_AGENT_PANEL_MODE = "agentPanelMode";
 const KEY_PROMPT_SOUNDS = "promptSounds";
 const KEY_PROMPT_HISTORY_ENABLED = "promptHistoryEnabled";
+const KEY_POST_TURN_CHECK = "postTurnCheck";
 const KEY_AGENT_BRIDGE_TOOLS = "agentBridgeTools";
 
 export const TERMINAL_FONT_SIZE_DEFAULT = 14;
@@ -247,12 +487,20 @@ export const DEFAULT_PREFERENCES: Preferences = {
   installedAcpAgents: [],
   agentProfiles: [],
   agentDefaultProfile: {},
+  providerKeys: {},
+  providerEnv: {},
+  globalEnv: [],
+  accountPool: {},
+  accountHolds: {},
+  accountUsage: {},
+  modelHealth: {},
   agentSessions: EMPTY_AGENT_SESSIONS,
   agentModelCatalog: {},
   agentModel: {},
   agentPanelMode: "focus",
   promptSounds: "off",
   promptHistoryEnabled: true,
+  postTurnCheck: false,
   agentBridgeTools: false,
 };
 
@@ -349,10 +597,15 @@ export async function loadPreferences(): Promise<Preferences> {
     agentDefaultProfile: parseStringMap(
       get<unknown>(KEY_AGENT_DEFAULT_PROFILE),
     ),
+    providerKeys: parseProviderKeys(get<unknown>(KEY_PROVIDER_KEYS)),
+    providerEnv: parseProviderEnv(get<unknown>(KEY_PROVIDER_ENV)),
+    globalEnv: parseGlobalEnv(get<unknown>(KEY_GLOBAL_ENV)),
+    accountPool: parseAccountPool(get<unknown>(KEY_ACCOUNT_POOL)),
+    accountHolds: parseAccountHolds(get<unknown>(KEY_ACCOUNT_HOLDS)),
+    accountUsage: parseAccountUsage(get<unknown>(KEY_ACCOUNT_USAGE)),
+    modelHealth: parseModelHealth(get<unknown>(KEY_MODEL_HEALTH)),
     agentSessions: parseAgentSessions(get<unknown>(KEY_AGENT_SESSIONS)),
-    agentModelCatalog: parseModelCatalog(
-      get<unknown>(KEY_AGENT_MODEL_CATALOG),
-    ),
+    agentModelCatalog: parseModelCatalog(get<unknown>(KEY_AGENT_MODEL_CATALOG)),
     agentModel: parseModelPreferences(get<unknown>(KEY_AGENT_MODEL)),
     agentPanelMode:
       get<unknown>(KEY_AGENT_PANEL_MODE) === "dock" ? "dock" : "focus",
@@ -362,6 +615,8 @@ export async function loadPreferences(): Promise<Preferences> {
     promptHistoryEnabled:
       get<boolean>(KEY_PROMPT_HISTORY_ENABLED) ??
       DEFAULT_PREFERENCES.promptHistoryEnabled,
+    postTurnCheck:
+      get<boolean>(KEY_POST_TURN_CHECK) ?? DEFAULT_PREFERENCES.postTurnCheck,
     agentBridgeTools:
       get<boolean>(KEY_AGENT_BRIDGE_TOOLS) ??
       DEFAULT_PREFERENCES.agentBridgeTools,
@@ -528,6 +783,76 @@ export async function setInstalledAcpAgents(
   await writePref(KEY_INSTALLED_ACP_AGENTS, parseInstalledAcpAgents(value));
 }
 
+export async function setProviderKeys(
+  value: Record<string, ProviderKeyRecord>,
+): Promise<void> {
+  await writePref(KEY_PROVIDER_KEYS, parseProviderKeys(value));
+}
+
+export async function setProviderEnv(
+  value: Record<string, ProviderEnvRecord[]>,
+): Promise<void> {
+  await writePref(KEY_PROVIDER_ENV, parseProviderEnv(value));
+}
+
+export async function setGlobalEnv(value: ProviderEnvRecord[]): Promise<void> {
+  await writePref(KEY_GLOBAL_ENV, parseGlobalEnv(value));
+}
+
+export async function setAccountPool(
+  agent: string,
+  enabled: boolean,
+): Promise<void> {
+  const current = parseAccountPool(await store.get<unknown>(KEY_ACCOUNT_POOL));
+  const next = { ...current };
+  if (enabled) next[agent] = true;
+  else delete next[agent];
+  await writePref(KEY_ACCOUNT_POOL, next);
+}
+
+export async function setAccountHold(
+  profileId: string,
+  hold: AccountHold | null,
+): Promise<void> {
+  const current = parseAccountHolds(
+    await store.get<unknown>(KEY_ACCOUNT_HOLDS),
+  );
+  const next = { ...current };
+  if (hold && hold.until > Date.now()) {
+    next[profileId] = {
+      until: hold.until,
+      reason: hold.reason.slice(0, 500),
+    };
+  } else {
+    delete next[profileId];
+  }
+  await writePref(KEY_ACCOUNT_HOLDS, next);
+}
+
+export async function setAccountUsage(
+  profileId: string,
+  usage: AccountUsageSnapshot | null,
+): Promise<void> {
+  const current = parseAccountUsage(
+    await store.get<unknown>(KEY_ACCOUNT_USAGE),
+  );
+  const next = { ...current };
+  if (usage) next[profileId] = usage;
+  else delete next[profileId];
+  await writePref(KEY_ACCOUNT_USAGE, next);
+}
+
+export async function setModelHealth(
+  key: string,
+  entry: ModelHealthEntry | null,
+): Promise<void> {
+  const current = parseModelHealth(await store.get<unknown>(KEY_MODEL_HEALTH));
+  const next = { ...current };
+  if (entry) next[key] = entry;
+  else delete next[key];
+  await writePref(KEY_MODEL_HEALTH, next);
+}
+
 export async function setAgentProfiles(value: AgentProfile[]): Promise<void> {
   await writePref(KEY_AGENT_PROFILES, parseAgentProfiles(value));
 }
@@ -585,6 +910,10 @@ export async function setAgentPanelMode(value: AgentPanelMode): Promise<void> {
 
 export async function setPromptSounds(value: PromptSoundPref): Promise<void> {
   await writePref(KEY_PROMPT_SOUNDS, value);
+}
+
+export async function setPostTurnCheck(value: boolean): Promise<void> {
+  await writePref(KEY_POST_TURN_CHECK, value);
 }
 
 export async function setPromptHistoryEnabled(value: boolean): Promise<void> {
@@ -647,12 +976,20 @@ export async function onPreferencesChange(
     [KEY_INSTALLED_ACP_AGENTS]: "installedAcpAgents",
     [KEY_AGENT_PROFILES]: "agentProfiles",
     [KEY_AGENT_DEFAULT_PROFILE]: "agentDefaultProfile",
+    [KEY_PROVIDER_KEYS]: "providerKeys",
+    [KEY_PROVIDER_ENV]: "providerEnv",
+    [KEY_GLOBAL_ENV]: "globalEnv",
+    [KEY_ACCOUNT_POOL]: "accountPool",
+    [KEY_ACCOUNT_HOLDS]: "accountHolds",
+    [KEY_ACCOUNT_USAGE]: "accountUsage",
+    [KEY_MODEL_HEALTH]: "modelHealth",
     [KEY_AGENT_SESSIONS]: "agentSessions",
     [KEY_AGENT_MODEL_CATALOG]: "agentModelCatalog",
     [KEY_AGENT_MODEL]: "agentModel",
     [KEY_AGENT_PANEL_MODE]: "agentPanelMode",
     [KEY_PROMPT_SOUNDS]: "promptSounds",
     [KEY_PROMPT_HISTORY_ENABLED]: "promptHistoryEnabled",
+    [KEY_POST_TURN_CHECK]: "postTurnCheck",
     [KEY_AGENT_BRIDGE_TOOLS]: "agentBridgeTools",
   };
   const unsubLocal = await store.onChange<unknown>((key, value) => {
